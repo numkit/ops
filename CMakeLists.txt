@@ -159,7 +159,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        14636f67c3861b7675cdc51320dde1e129f09650
+        GIT_TAG        2d39fd0d6e4e240fd673c5fddf352a631c605b63
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -342,6 +342,7 @@ if(NUMKIT_WITH_SIMD)
         src/fused/fused_abs_highway.cpp
         src/fused/fused_unary_affine_highway.cpp
         src/fused/fused_sq_highway.cpp
+        src/fused/fused_complex_dot_highway.cpp
         src/fused/fused_soft_threshold_highway.cpp
         src/fused/fused_trans_affine_highway.cpp
     )

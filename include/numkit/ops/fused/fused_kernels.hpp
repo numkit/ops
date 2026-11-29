@@ -234,6 +234,21 @@ void fusedAbsDiffScalarCx(const keel::c64 *z, keel::c64 c, keel::f64 *out, keel:
 // (0 at z==0) — MATLAB's complex shrinkage. t real; out complex.
 void fusedSoftThresholdCx(const keel::c64 *x, keel::f64 t, keel::c64 *out, keel::usize n);
 
+// Squared magnitude `abs(z).^2` without sqrt/hypot (preserves Inf+NaN*i -> +Inf).
+void fusedAbsSqCx(const keel::c64 *z, keel::f64 *out, keel::usize n);
+void fusedAbsSqReal(const keel::f64 *x, keel::f64 *out, keel::usize n);
+
+// Column/row real conjugate inner product:
+//   Dim1: out[j] = sum_{i=0..R-1} real(conj(a[i,j]) * b[i,j])   (out has length C)
+//   Dim2: out[i] = sum_{j=0..C-1} real(conj(a[i,j]) * b[i,j])   (out has length R)
+// `a` and `b` may alias (e.g. real(sum(conj(X) .* X, 1))).
+void fusedRealDotConjDim1(const keel::c64 *a, const keel::c64 *b, keel::f64 *out,
+                          keel::usize R, keel::usize C);
+void fusedRealDotConjDim2(const keel::c64 *a, const keel::c64 *b, keel::f64 *out,
+                          keel::usize R, keel::usize C);
+void fusedRealDotDim1(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                      keel::usize R, keel::usize C);
+
 // ---- shared scalar bodies (small-N gate ↔ portable fallback) -----------
 // Internal — NOT part of the fusion API (declared alongside the kernels, in
 // numkit::ops rather than ::detail, because the public fused kernels live here

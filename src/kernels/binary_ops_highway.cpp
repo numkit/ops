@@ -105,6 +105,355 @@ NUMKIT_BINOP_LOOP(RdivideLoop, Div, /)
 
 #undef NUMKIT_BINOP_LOOP
 
+namespace {
+
+struct OpPlus {
+    template <class V> static HWY_INLINE V vec(V a, V b) { return hn::Add(a, b); }
+    static HWY_INLINE keel::f64 scalar(keel::f64 a, keel::f64 b) { return a + b; }
+};
+struct OpMinus {
+    template <class V> static HWY_INLINE V vec(V a, V b) { return hn::Sub(a, b); }
+    static HWY_INLINE keel::f64 scalar(keel::f64 a, keel::f64 b) { return a - b; }
+};
+struct OpTimes {
+    template <class V> static HWY_INLINE V vec(V a, V b) { return hn::Mul(a, b); }
+    static HWY_INLINE keel::f64 scalar(keel::f64 a, keel::f64 b) { return a * b; }
+};
+struct OpRdivide {
+    template <class V> static HWY_INLINE V vec(V a, V b) { return hn::Div(a, b); }
+    static HWY_INLINE keel::f64 scalar(keel::f64 a, keel::f64 b) { return a / b; }
+};
+
+template <class Op>
+void BroadcastDoubleImpl(const keel::f64 *HWY_RESTRICT a, keel::usize ar, keel::usize ac,
+                         const keel::f64 *HWY_RESTRICT b, keel::usize br, keel::usize bc,
+                         keel::f64 *HWY_RESTRICT out, keel::usize outR, keel::usize outC)
+{
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const keel::usize step4 = 4 * N;
+
+    if (ar == outR && br == outR) {
+        if (outR == 2 && (N % 2 == 0) && N <= 32 && ac == outC && bc == 1) {
+            alignas(64) keel::f64 bRep[32];
+            for (keel::usize k = 0; k < N; ++k) bRep[k] = b[k & 1];
+            const auto vb = hn::LoadU(d, bRep);
+            const keel::usize total = 2 * outC;
+            keel::usize i = 0;
+            for (; i + step4 <= total; i += step4) {
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 0 * N), vb), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 1 * N), vb), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 2 * N), vb), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 3 * N), vb), d, out + i + 3 * N);
+            }
+            for (; i + N <= total; i += N)
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i), vb), d, out + i);
+            for (; i < total; ++i) out[i] = Op::scalar(a[i], b[i & 1]);
+            return;
+        }
+        if (outR == 2 && (N % 2 == 0) && N <= 32 && ac == 1 && bc == outC) {
+            alignas(64) keel::f64 aRep[32];
+            for (keel::usize k = 0; k < N; ++k) aRep[k] = a[k & 1];
+            const auto va = hn::LoadU(d, aRep);
+            const keel::usize total = 2 * outC;
+            keel::usize i = 0;
+            for (; i + step4 <= total; i += step4) {
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 0 * N)), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 1 * N)), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 2 * N)), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 3 * N)), d, out + i + 3 * N);
+            }
+            for (; i + N <= total; i += N)
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i)), d, out + i);
+            for (; i < total; ++i) out[i] = Op::scalar(a[i & 1], b[i]);
+            return;
+        }
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 *aCol = a + ((ac == 1) ? 0 : c * outR);
+            const keel::f64 *bCol = b + ((bc == 1) ? 0 : c * outR);
+            keel::f64 *dCol = out + c * outR;
+            keel::usize i = 0;
+            for (; i + step4 <= outR; i += step4) {
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 0 * N), hn::LoadU(d, bCol + i + 0 * N)), d, dCol + i + 0 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 1 * N), hn::LoadU(d, bCol + i + 1 * N)), d, dCol + i + 1 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 2 * N), hn::LoadU(d, bCol + i + 2 * N)), d, dCol + i + 2 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 3 * N), hn::LoadU(d, bCol + i + 3 * N)), d, dCol + i + 3 * N);
+            }
+            for (; i + N <= outR; i += N)
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i), hn::LoadU(d, bCol + i)), d, dCol + i);
+            for (; i < outR; ++i) dCol[i] = Op::scalar(aCol[i], bCol[i]);
+        }
+    } else if (ar == outR && br == 1) {
+        if (ac == outC && bc == 1) {
+            const keel::f64 sb = b[0];
+            const auto vb = hn::Set(d, sb);
+            const keel::usize total = outR * outC;
+            keel::usize i = 0;
+            for (; i + step4 <= total; i += step4) {
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 0 * N), vb), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 1 * N), vb), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 2 * N), vb), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 3 * N), vb), d, out + i + 3 * N);
+            }
+            for (; i + N <= total; i += N)
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i), vb), d, out + i);
+            for (; i < total; ++i) out[i] = Op::scalar(a[i], sb);
+            return;
+        }
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 *aCol = a + ((ac == 1) ? 0 : c * outR);
+            const keel::f64 sb = b[(bc == 1) ? 0 : c];
+            const auto vb = hn::Set(d, sb);
+            keel::f64 *dCol = out + c * outR;
+            keel::usize i = 0;
+            for (; i + step4 <= outR; i += step4) {
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 0 * N), vb), d, dCol + i + 0 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 1 * N), vb), d, dCol + i + 1 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 2 * N), vb), d, dCol + i + 2 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i + 3 * N), vb), d, dCol + i + 3 * N);
+            }
+            for (; i + N <= outR; i += N)
+                hn::StoreU(Op::vec(hn::LoadU(d, aCol + i), vb), d, dCol + i);
+            for (; i < outR; ++i) dCol[i] = Op::scalar(aCol[i], sb);
+        }
+    } else if (ar == 1 && br == outR) {
+        if (ac == 1 && bc == outC) {
+            const keel::f64 sa = a[0];
+            const auto va = hn::Set(d, sa);
+            const keel::usize total = outR * outC;
+            keel::usize i = 0;
+            for (; i + step4 <= total; i += step4) {
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 0 * N)), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 1 * N)), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 2 * N)), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 3 * N)), d, out + i + 3 * N);
+            }
+            for (; i + N <= total; i += N)
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i)), d, out + i);
+            for (; i < total; ++i) out[i] = Op::scalar(sa, b[i]);
+            return;
+        }
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 sa = a[(ac == 1) ? 0 : c];
+            const auto va = hn::Set(d, sa);
+            const keel::f64 *bCol = b + ((bc == 1) ? 0 : c * outR);
+            keel::f64 *dCol = out + c * outR;
+            keel::usize i = 0;
+            for (; i + step4 <= outR; i += step4) {
+                hn::StoreU(Op::vec(va, hn::LoadU(d, bCol + i + 0 * N)), d, dCol + i + 0 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, bCol + i + 1 * N)), d, dCol + i + 1 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, bCol + i + 2 * N)), d, dCol + i + 2 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, bCol + i + 3 * N)), d, dCol + i + 3 * N);
+            }
+            for (; i + N <= outR; i += N)
+                hn::StoreU(Op::vec(va, hn::LoadU(d, bCol + i)), d, dCol + i);
+            for (; i < outR; ++i) dCol[i] = Op::scalar(sa, bCol[i]);
+        }
+    } else {
+        if (ac == outC && bc == 1) {
+            const keel::f64 sb = b[0];
+            const auto vb = hn::Set(d, sb);
+            keel::usize i = 0;
+            for (; i + step4 <= outC; i += step4) {
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 0 * N), vb), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 1 * N), vb), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 2 * N), vb), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i + 3 * N), vb), d, out + i + 3 * N);
+            }
+            for (; i + N <= outC; i += N)
+                hn::StoreU(Op::vec(hn::LoadU(d, a + i), vb), d, out + i);
+            for (; i < outC; ++i) out[i] = Op::scalar(a[i], sb);
+        } else if (ac == 1 && bc == outC) {
+            const keel::f64 sa = a[0];
+            const auto va = hn::Set(d, sa);
+            keel::usize i = 0;
+            for (; i + step4 <= outC; i += step4) {
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 0 * N)), d, out + i + 0 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 1 * N)), d, out + i + 1 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 2 * N)), d, out + i + 2 * N);
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i + 3 * N)), d, out + i + 3 * N);
+            }
+            for (; i + N <= outC; i += N)
+                hn::StoreU(Op::vec(va, hn::LoadU(d, b + i)), d, out + i);
+            for (; i < outC; ++i) out[i] = Op::scalar(sa, b[i]);
+        } else {
+            for (keel::usize c = 0; c < outC; ++c)
+                out[c] = Op::scalar(a[(ac == 1) ? 0 : c], b[(bc == 1) ? 0 : c]);
+        }
+    }
+}
+
+} // namespace
+
+void BroadcastDoubleKernel(detail::DoubleBinOp op,
+                           const keel::f64 *HWY_RESTRICT a, keel::usize ar, keel::usize ac,
+                           const keel::f64 *HWY_RESTRICT b, keel::usize br, keel::usize bc,
+                           keel::f64 *HWY_RESTRICT out, keel::usize outR, keel::usize outC)
+{
+    switch (op) {
+    case detail::DoubleBinOp::Plus:
+        BroadcastDoubleImpl<OpPlus>(a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case detail::DoubleBinOp::Minus:
+        BroadcastDoubleImpl<OpMinus>(a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case detail::DoubleBinOp::Times:
+        BroadcastDoubleImpl<OpTimes>(a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case detail::DoubleBinOp::Rdivide:
+        BroadcastDoubleImpl<OpRdivide>(a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    }
+}
+
+bool ComplexPlusKernel(const keel::c64 *a, const keel::c64 *b, keel::c64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const auto vZero = hn::Zero(d);
+    auto anyIm = hn::MaskFalse(d);
+    const keel::f64 *af = reinterpret_cast<const keel::f64 *>(a);
+    const keel::f64 *bf = reinterpret_cast<const keel::f64 *>(b);
+    keel::f64 *of = reinterpret_cast<keel::f64 *>(out);
+
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> ar, ai, br, bi;
+        hn::LoadInterleaved2(d, af + 2 * i, ar, ai);
+        hn::LoadInterleaved2(d, bf + 2 * i, br, bi);
+        const auto orv = hn::Add(ar, br);
+        const auto oiv = hn::Add(ai, bi);
+        anyIm = hn::Or(anyIm, hn::Ne(oiv, vZero));
+        hn::StoreInterleaved2(orv, oiv, d, of + 2 * i);
+    }
+    bool hasImag = !hn::AllFalse(d, anyIm);
+    for (; i < n; ++i) {
+        const keel::c64 v = a[i] + b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool ComplexMinusKernel(const keel::c64 *a, const keel::c64 *b, keel::c64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const auto vZero = hn::Zero(d);
+    auto anyIm = hn::MaskFalse(d);
+    const keel::f64 *af = reinterpret_cast<const keel::f64 *>(a);
+    const keel::f64 *bf = reinterpret_cast<const keel::f64 *>(b);
+    keel::f64 *of = reinterpret_cast<keel::f64 *>(out);
+
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> ar, ai, br, bi;
+        hn::LoadInterleaved2(d, af + 2 * i, ar, ai);
+        hn::LoadInterleaved2(d, bf + 2 * i, br, bi);
+        const auto orv = hn::Sub(ar, br);
+        const auto oiv = hn::Sub(ai, bi);
+        anyIm = hn::Or(anyIm, hn::Ne(oiv, vZero));
+        hn::StoreInterleaved2(orv, oiv, d, of + 2 * i);
+    }
+    bool hasImag = !hn::AllFalse(d, anyIm);
+    for (; i < n; ++i) {
+        const keel::c64 v = a[i] - b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool ComplexTimesKernel(const keel::c64 *a, const keel::c64 *b, keel::c64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const auto vZero = hn::Zero(d);
+    auto anyIm = hn::MaskFalse(d);
+    const keel::f64 *af = reinterpret_cast<const keel::f64 *>(a);
+    const keel::f64 *bf = reinterpret_cast<const keel::f64 *>(b);
+    keel::f64 *of = reinterpret_cast<keel::f64 *>(out);
+
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> ar, ai, br, bi;
+        hn::LoadInterleaved2(d, af + 2 * i, ar, ai);
+        hn::LoadInterleaved2(d, bf + 2 * i, br, bi);
+        // Symmetric Mul+Sub/Add (no FMA) so conj(z) .* z yields exact 0.0 imag.
+        const auto orv = hn::Sub(hn::Mul(ar, br), hn::Mul(ai, bi));
+        const auto oiv = hn::Add(hn::Mul(ar, bi), hn::Mul(ai, br));
+        anyIm = hn::Or(anyIm, hn::Ne(oiv, vZero));
+        hn::StoreInterleaved2(orv, oiv, d, of + 2 * i);
+    }
+    bool hasImag = !hn::AllFalse(d, anyIm);
+    for (; i < n; ++i) {
+        const keel::c64 v = a[i] * b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool ComplexConjKernel(const keel::c64 *HWY_RESTRICT x, keel::c64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const auto vZero = hn::Zero(d);
+    auto anyIm = hn::MaskFalse(d);
+    const keel::f64 *xf = reinterpret_cast<const keel::f64 *>(x);
+    keel::f64 *of = reinterpret_cast<keel::f64 *>(out);
+
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> xr, xi;
+        hn::LoadInterleaved2(d, xf + 2 * i, xr, xi);
+        const auto oiv = hn::Neg(xi);
+        anyIm = hn::Or(anyIm, hn::Ne(oiv, vZero));
+        hn::StoreInterleaved2(xr, oiv, d, of + 2 * i);
+    }
+    bool hasImag = !hn::AllFalse(d, anyIm);
+    for (; i < n; ++i) {
+        const keel::c64 v = keel::conj(x[i]);
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+void ComplexRealKernel(const keel::c64 *HWY_RESTRICT x, keel::f64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const keel::f64 *xf = reinterpret_cast<const keel::f64 *>(x);
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> xr, xi;
+        hn::LoadInterleaved2(d, xf + 2 * i, xr, xi);
+        hn::StoreU(xr, d, out + i);
+    }
+    for (; i < n; ++i) out[i] = x[i].real();
+}
+
+void ComplexImagKernel(const keel::c64 *HWY_RESTRICT x, keel::f64 *HWY_RESTRICT out, keel::usize n)
+{
+    static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
+    const hn::ScalableTag<keel::f64> d;
+    const keel::usize N = hn::Lanes(d);
+    const keel::f64 *xf = reinterpret_cast<const keel::f64 *>(x);
+    keel::usize i = 0;
+    for (; i + N <= n; i += N) {
+        hn::Vec<decltype(d)> xr, xi;
+        hn::LoadInterleaved2(d, xf + 2 * i, xr, xi);
+        hn::StoreU(xi, d, out + i);
+    }
+    for (; i < n; ++i) out[i] = x[i].imag();
+}
+
 // Matrix multiply (column-major). Three paths:
 //
 // * Single-pass register-tiling kernel for K ≤ 2*KC (small/medium K).
@@ -387,6 +736,13 @@ HWY_EXPORT(PlusLoop);
 HWY_EXPORT(MinusLoop);
 HWY_EXPORT(TimesLoop);
 HWY_EXPORT(RdivideLoop);
+HWY_EXPORT(BroadcastDoubleKernel);
+HWY_EXPORT(ComplexPlusKernel);
+HWY_EXPORT(ComplexMinusKernel);
+HWY_EXPORT(ComplexTimesKernel);
+HWY_EXPORT(ComplexConjKernel);
+HWY_EXPORT(ComplexRealKernel);
+HWY_EXPORT(ComplexImagKernel);
 HWY_EXPORT(MatmulLoop);
 
 // Each dispatcher wraps the per-target SIMD body in a parallel_for so
@@ -459,6 +815,44 @@ void rdivideLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::u
             HWY_DYNAMIC_DISPATCH(RdivideLoop)(a + s, b + s, out + s, e - s);
         }, numkit::detail::kElementwiseMaxWorkers);
     hwy::FlushStream();
+}
+
+void broadcastDoubleLoop(DoubleBinOp op,
+                         const keel::f64 *a, keel::usize ar, keel::usize ac,
+                         const keel::f64 *b, keel::usize br, keel::usize bc,
+                         keel::f64 *out, keel::usize outR, keel::usize outC)
+{
+    HWY_DYNAMIC_DISPATCH(BroadcastDoubleKernel)(op, a, ar, ac, b, br, bc, out, outR, outC);
+}
+
+bool complexPlusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    return HWY_DYNAMIC_DISPATCH(ComplexPlusKernel)(a, b, out, n);
+}
+
+bool complexMinusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    return HWY_DYNAMIC_DISPATCH(ComplexMinusKernel)(a, b, out, n);
+}
+
+bool complexTimesLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    return HWY_DYNAMIC_DISPATCH(ComplexTimesKernel)(a, b, out, n);
+}
+
+bool complexConjLoop(const keel::c64 *x, keel::c64 *out, keel::usize n)
+{
+    return HWY_DYNAMIC_DISPATCH(ComplexConjKernel)(x, out, n);
+}
+
+void complexRealLoop(const keel::c64 *x, keel::f64 *out, keel::usize n)
+{
+    HWY_DYNAMIC_DISPATCH(ComplexRealKernel)(x, out, n);
+}
+
+void complexImagLoop(const keel::c64 *x, keel::f64 *out, keel::usize n)
+{
+    HWY_DYNAMIC_DISPATCH(ComplexImagKernel)(x, out, n);
 }
 
 // Thresholds for parallel matmul. Below either the column count or the total

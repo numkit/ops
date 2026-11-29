@@ -25,6 +25,65 @@
 
 namespace numkit::builtin {
 
+namespace {
+
+template <class ScalarOp>
+Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp op,
+                       ScalarOp scalarOp, keel::Allocator *p)
+{
+    if (a.isScalar() && b.isScalar())
+        return Value::scalar(scalarOp(a.toScalar(), b.toScalar()), p);
+    if (sameShapeDoubleFastPath(a, b)) {
+        auto r = createLikeUninit(a, ValueType::DOUBLE, p);
+        const keel::f64 *da = a.doubleData();
+        const keel::f64 *db = b.doubleData();
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::usize n = a.numel();
+        switch (op) {
+        case ops::detail::DoubleBinOp::Plus:    ops::detail::plusLoop(da, db, dst, n);    break;
+        case ops::detail::DoubleBinOp::Minus:   ops::detail::minusLoop(da, db, dst, n);   break;
+        case ops::detail::DoubleBinOp::Times:   ops::detail::timesLoop(da, db, dst, n);   break;
+        case ops::detail::DoubleBinOp::Rdivide: ops::detail::rdivideLoop(da, db, dst, n); break;
+        }
+        return r;
+    }
+    if (!a.dims().is3D() && !b.dims().is3D() && a.dims().ndim() <= 2 && b.dims().ndim() <= 2) {
+        const keel::usize ar = a.dims().rows(), ac = a.dims().cols();
+        const keel::usize br = b.dims().rows(), bc = b.dims().cols();
+        keel::usize outR = 0, outC = 0;
+        if (!broadcastDims(ar, ac, br, bc, outR, outC)) {
+            auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] (line 332)",
+                                    ar, ac, br, bc);
+            throw numkit::Error(msg.c_str());
+        }
+        auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, p);
+        ops::detail::broadcastDoubleLoop(op, a.doubleData(), ar, ac, b.doubleData(), br, bc,
+                                         r.doubleDataMut(), outR, outC);
+        return r;
+    }
+    return elementwiseDouble(a, b, scalarOp, p);
+}
+
+template <class LoopFn, class ScalarOp>
+Value binaryComplexFast(const Value &a, const Value &b, LoopFn loopFn,
+                        ScalarOp scalarOp, keel::Allocator *p)
+{
+    if (a.isComplex() && b.isComplex() && !a.isScalar() && !b.isScalar()
+        && !a.isSingleComplex() && !b.isSingleComplex() && a.dims() == b.dims()) {
+        auto r = createLikeUninit(a, ValueType::COMPLEX, p);
+        const keel::usize n = a.numel();
+        const bool anyImag = loopFn(a.complexData(), b.complexData(), r.complexDataMut(), n);
+        if (anyImag)
+            return r;
+        auto realOut = createLikeUninit(a, ValueType::DOUBLE, p);
+        ops::detail::complexRealLoop(r.complexData(), realOut.doubleDataMut(), n);
+        return realOut;
+    }
+    return elementwiseComplex(a, b, scalarOp, p);
+}
+
+} // namespace
+
 // ════════════════════════════════════════════════════════════════════════
 // Public API — binary operators
 // ════════════════════════════════════════════════════════════════════════
@@ -40,14 +99,11 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
         return plus(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
     if (a.isComplex() || b.isComplex())
-        return elementwiseComplex(a, b, [](keel::c64 x, keel::c64 y) { return x + y; }, p);
+        return binaryComplexFast(a, b, ops::detail::complexPlusLoop,
+                                 [](keel::c64 x, keel::c64 y) { return x + y; }, p);
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (sameShapeDoubleFastPath(a, b)) {
-            auto r = createLike(a, ValueType::DOUBLE, p);
-            ops::detail::plusLoop(a.doubleData(), b.doubleData(), r.doubleDataMut(), a.numel());
-            return r;
-        }
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x + y; }, p);
+        return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Plus,
+                                [](keel::f64 x, keel::f64 y) { return x + y; }, p);
     }
     if (a.isChar() && b.isChar())
         return Value::fromString(keel::format("{}{}", a.toString(), b.toString()), p);
@@ -96,14 +152,11 @@ Value minus(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
         return minus(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
     if (a.isComplex() || b.isComplex())
-        return elementwiseComplex(a, b, [](keel::c64 x, keel::c64 y) { return x - y; }, p);
+        return binaryComplexFast(a, b, ops::detail::complexMinusLoop,
+                                 [](keel::c64 x, keel::c64 y) { return x - y; }, p);
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (sameShapeDoubleFastPath(a, b)) {
-            auto r = createLike(a, ValueType::DOUBLE, p);
-            ops::detail::minusLoop(a.doubleData(), b.doubleData(), r.doubleDataMut(), a.numel());
-            return r;
-        }
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x - y; }, p);
+        return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Minus,
+                                [](keel::f64 x, keel::f64 y) { return x - y; }, p);
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateSub(x, y); }, p);
@@ -122,14 +175,11 @@ Value times(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
         return times(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
     if (a.isComplex() || b.isComplex())
-        return elementwiseComplex(a, b, [](keel::c64 x, keel::c64 y) { return x * y; }, p);
+        return binaryComplexFast(a, b, ops::detail::complexTimesLoop,
+                                 [](keel::c64 x, keel::c64 y) { return x * y; }, p);
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (sameShapeDoubleFastPath(a, b)) {
-            auto r = createLike(a, ValueType::DOUBLE, p);
-            ops::detail::timesLoop(a.doubleData(), b.doubleData(), r.doubleDataMut(), a.numel());
-            return r;
-        }
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x * y; }, p);
+        return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Times,
+                                [](keel::f64 x, keel::f64 y) { return x * y; }, p);
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateMul(x, y); }, p);
@@ -159,7 +209,7 @@ Value mtimes(const Value &a, const Value &b, keel::Allocator *mr)
         if (K != cb.dims().rows())
             throw Error("Inner matrix dimensions must agree", 0, 0, "mtimes", "",
                          "numkit:innerdim");
-        auto r = Value::complexMatrix(M, N, p);
+        auto r = Value::complexMatrixUninit(M, N, p);
         if (ca.isSingleComplex() || cb.isSingleComplex())
             r.setSingleComplex(true);
         if (M > 0 && N > 0) {
@@ -175,6 +225,9 @@ Value mtimes(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isScalar() || b.isScalar()) {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateMul(x, y); }, p);
         if (!r.isUnset()) return r;
+        if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE)
+            return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Times,
+                                    [](keel::f64 x, keel::f64 y) { return x * y; }, p);
         return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x * y; }, p);
     }
     if ((a.type() == ValueType::SINGLE || b.type() == ValueType::SINGLE) &&
@@ -244,12 +297,8 @@ Value rdivide(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isComplex() || b.isComplex())
         return elementwiseComplex(a, b, [](keel::c64 x, keel::c64 y) { return x / y; }, p);
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (sameShapeDoubleFastPath(a, b)) {
-            auto r = createLike(a, ValueType::DOUBLE, p);
-            ops::detail::rdivideLoop(a.doubleData(), b.doubleData(), r.doubleDataMut(), a.numel());
-            return r;
-        }
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x / y; }, p);
+        return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Rdivide,
+                                [](keel::f64 x, keel::f64 y) { return x / y; }, p);
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateDiv(x, y); }, p);
@@ -289,6 +338,9 @@ Value mrdivide(const Value &a, const Value &b, keel::Allocator *mr)
     if (b.isScalar()) {
         if (a.isComplex() || b.isComplex())
             return elementwiseComplex(a, b, [](keel::c64 x, keel::c64 y) { return x / y; }, p);
+        if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE)
+            return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Rdivide,
+                                    [](keel::f64 x, keel::f64 y) { return x / y; }, p);
         return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x / y; }, p);
     }
     if (a.isScalar() && !b.isScalar()) {

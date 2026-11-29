@@ -33,6 +33,118 @@ void rdivideLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::u
     rdivideScalar(a, b, out, n);
 }
 
+namespace {
+
+template <class Op>
+void broadcastDoublePortable(Op op,
+                             const keel::f64 *a, keel::usize ar, keel::usize ac,
+                             const keel::f64 *b, keel::usize br, keel::usize bc,
+                             keel::f64 *out, keel::usize outR, keel::usize outC)
+{
+    if (ar == outR && br == outR) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 *aCol = a + ((ac == 1) ? 0 : c * outR);
+            const keel::f64 *bCol = b + ((bc == 1) ? 0 : c * outR);
+            keel::f64 *dCol = out + c * outR;
+            for (keel::usize i = 0; i < outR; ++i) dCol[i] = op(aCol[i], bCol[i]);
+        }
+    } else if (ar == outR && br == 1) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 *aCol = a + ((ac == 1) ? 0 : c * outR);
+            const keel::f64 sb = b[(bc == 1) ? 0 : c];
+            keel::f64 *dCol = out + c * outR;
+            for (keel::usize i = 0; i < outR; ++i) dCol[i] = op(aCol[i], sb);
+        }
+    } else if (ar == 1 && br == outR) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 sa = a[(ac == 1) ? 0 : c];
+            const keel::f64 *bCol = b + ((bc == 1) ? 0 : c * outR);
+            keel::f64 *dCol = out + c * outR;
+            for (keel::usize i = 0; i < outR; ++i) dCol[i] = op(sa, bCol[i]);
+        }
+    } else {
+        for (keel::usize c = 0; c < outC; ++c)
+            out[c] = op(a[(ac == 1) ? 0 : c], b[(bc == 1) ? 0 : c]);
+    }
+}
+
+} // namespace
+
+void broadcastDoubleLoop(DoubleBinOp op,
+                         const keel::f64 *a, keel::usize ar, keel::usize ac,
+                         const keel::f64 *b, keel::usize br, keel::usize bc,
+                         keel::f64 *out, keel::usize outR, keel::usize outC)
+{
+    switch (op) {
+    case DoubleBinOp::Plus:
+        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x + y; }, a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case DoubleBinOp::Minus:
+        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x - y; }, a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case DoubleBinOp::Times:
+        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x * y; }, a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    case DoubleBinOp::Rdivide:
+        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x / y; }, a, ar, ac, b, br, bc, out, outR, outC);
+        break;
+    }
+}
+
+bool complexPlusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    bool hasImag = false;
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::c64 v = a[i] + b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool complexMinusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    bool hasImag = false;
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::c64 v = a[i] - b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool complexTimesLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)
+{
+    bool hasImag = false;
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::c64 v = a[i] * b[i];
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+bool complexConjLoop(const keel::c64 *x, keel::c64 *out, keel::usize n)
+{
+    bool hasImag = false;
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::c64 v = keel::conj(x[i]);
+        if (v.imag() != 0.0) hasImag = true;
+        out[i] = v;
+    }
+    return hasImag;
+}
+
+void complexRealLoop(const keel::c64 *x, keel::f64 *out, keel::usize n)
+{
+    for (keel::usize i = 0; i < n; ++i) out[i] = x[i].real();
+}
+
+void complexImagLoop(const keel::c64 *x, keel::f64 *out, keel::usize n)
+{
+    for (keel::usize i = 0; i < n; ++i) out[i] = x[i].imag();
+}
+
 void matmulDoubleLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
                       keel::usize M, keel::usize N, keel::usize K)
 {

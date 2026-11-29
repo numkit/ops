@@ -10,6 +10,7 @@
 #pragma once
 
 #include <keel/core.h>
+#include <keel/complex.h>
 
 namespace numkit::ops::detail {
 
@@ -17,6 +18,25 @@ void plusLoop   (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::u
 void minusLoop  (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
 void timesLoop  (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
 void rdivideLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
+
+enum class DoubleBinOp : keel::u8 { Plus = 0, Minus = 1, Times = 2, Rdivide = 3 };
+
+// Single-threaded SIMD 2D column/row/scalar broadcast for real double arrays
+// (column-major: ar/ac and br/bc already validated against outR/outC).
+void broadcastDoubleLoop(DoubleBinOp op,
+                         const keel::f64 *a, keel::usize ar, keel::usize ac,
+                         const keel::f64 *b, keel::usize br, keel::usize bc,
+                         keel::f64 *out, keel::usize outR, keel::usize outC);
+
+// Single-threaded Highway SIMD complex elementwise ops.
+// The complex-output loops return `true` iff any output element has imag != 0.0
+// (including NaN), letting callers skip the second-pass narrowComplex scan.
+bool complexPlusLoop (const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n);
+bool complexMinusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n);
+bool complexTimesLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n);
+bool complexConjLoop (const keel::c64 *x, keel::c64 *out, keel::usize n);
+void complexRealLoop (const keel::c64 *x, keel::f64 *out, keel::usize n);
+void complexImagLoop (const keel::c64 *x, keel::f64 *out, keel::usize n);
 
 // Shared scalar bodies for the small-N gate ↔ portable fallback. The *Loop
 // entry points above forward here (portable) or call it from their small-N gate

@@ -241,4 +241,54 @@ void fusedTransShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
     }
 }
 
+void fusedAbsSqCx(const keel::c64 *z, keel::f64 *out, keel::usize n) {
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::f64 re = z[i].real();
+        const keel::f64 im = z[i].imag();
+        if (keel::is_inf(re) || keel::is_inf(im)) {
+            out[i] = keel::Limits<keel::f64>::infinity();
+        } else {
+            out[i] = re * re + im * im;
+        }
+    }
+}
+
+void fusedAbsSqReal(const keel::f64 *x, keel::f64 *out, keel::usize n) {
+    for (keel::usize i = 0; i < n; ++i) out[i] = x[i] * x[i];
+}
+
+void fusedRealDotConjDim1(const keel::c64 *a, const keel::c64 *b, keel::f64 *out,
+                          keel::usize R, keel::usize C) {
+    for (keel::usize j = 0; j < C; ++j) {
+        const keel::c64 *aj = a + j * R;
+        const keel::c64 *bj = b + j * R;
+        keel::f64 s = 0.0;
+        for (keel::usize i = 0; i < R; ++i)
+            s += aj[i].real() * bj[i].real() + aj[i].imag() * bj[i].imag();
+        out[j] = s;
+    }
+}
+
+void fusedRealDotConjDim2(const keel::c64 *a, const keel::c64 *b, keel::f64 *out,
+                          keel::usize R, keel::usize C) {
+    for (keel::usize r = 0; r < R; ++r) out[r] = 0.0;
+    for (keel::usize j = 0; j < C; ++j) {
+        const keel::c64 *aj = a + j * R;
+        const keel::c64 *bj = b + j * R;
+        for (keel::usize r = 0; r < R; ++r)
+            out[r] += aj[r].real() * bj[r].real() + aj[r].imag() * bj[r].imag();
+    }
+}
+
+void fusedRealDotDim1(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                      keel::usize R, keel::usize C) {
+    for (keel::usize j = 0; j < C; ++j) {
+        const keel::f64 *aj = a + j * R;
+        const keel::f64 *bj = b + j * R;
+        keel::f64 s = 0.0;
+        for (keel::usize i = 0; i < R; ++i) s += aj[i] * bj[i];
+        out[j] = s;
+    }
+}
+
 } // namespace numkit::ops

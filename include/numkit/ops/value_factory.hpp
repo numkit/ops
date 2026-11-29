@@ -32,6 +32,15 @@ inline Value createMatrix(DimsArg d, ValueType type, keel::Allocator *mr = nullp
     return Value::matrix(d.rows, d.cols, type, mr);
 }
 
+// Create an uninitialized POD numeric/logical/char matrix / 3D array.
+// Caller must overwrite every element before exposing the Value.
+inline Value createMatrixUninit(DimsArg d, ValueType type, keel::Allocator *mr = nullptr)
+{
+    if (d.pages > 0)
+        return Value::matrix3dUninit(d.rows, d.cols, d.pages, type, mr);
+    return Value::matrixUninit(d.rows, d.cols, type, mr);
+}
+
 // Allocate a Value with the given Dims, picking the rank-appropriate ctor
 // (matrix / matrix3d / matrixND).
 inline Value createForDims(const Dims &d, ValueType type, keel::Allocator *mr = nullptr)
@@ -46,12 +55,29 @@ inline Value createForDims(const Dims &d, ValueType type, keel::Allocator *mr = 
     return createMatrix({d.rows(), d.cols(), d.is3D() ? d.pages() : 0}, type, mr);
 }
 
+inline Value createForDimsUninit(const Dims &d, ValueType type, keel::Allocator *mr = nullptr)
+{
+    const keel::i32 nd = d.ndim();
+    if (nd >= 4) {
+        keel::usize dims[Dims::kMaxRank];
+        for (keel::i32 i = 0; i < nd; ++i)
+            dims[i] = d.dim(i);
+        return Value::matrixNDUninit(dims, nd, type, mr);
+    }
+    return createMatrixUninit({d.rows(), d.cols(), d.is3D() ? d.pages() : 0}, type, mr);
+}
+
 // Allocate a Value with the same shape as `src`, optionally of a different
 // type. Required for any elementwise output (a numel()-into-2D allocation
 // corrupts the heap when src is 3D+).
 inline Value createLike(const Value &src, ValueType type, keel::Allocator *mr = nullptr)
 {
     return createForDims(src.dims(), type, mr);
+}
+
+inline Value createLikeUninit(const Value &src, ValueType type, keel::Allocator *mr = nullptr)
+{
+    return createForDimsUninit(src.dims(), type, mr);
 }
 
 } // namespace numkit::ops

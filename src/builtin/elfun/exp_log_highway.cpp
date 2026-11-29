@@ -242,7 +242,7 @@ Value unaryRealDouble(const Value &x, Value *hint, LoopDispatch loop, ScalarOp s
         && hint->dims() == x.dims()) {
         r = keel::move(*hint);
     } else {
-        r = createLike(x, ValueType::DOUBLE, mr);
+        r = createLikeUninit(x, ValueType::DOUBLE, mr);
     }
     // Empty inputs may not have a DOUBLE backing buffer (e.g. `[]`
     // stored as a tag); skip the loop entirely.
@@ -270,7 +270,7 @@ Value unaryRealArray(const Value &x, LoopDispatch loop, ScalarOp scalarOp,
 {
     if (x.isComplex() || x.isScalar() || x.type() != ValueType::DOUBLE)
         return unaryDouble(x, scalarOp, mr);
-    Value r = createLike(x, ValueType::DOUBLE, mr);
+    Value r = createLikeUninit(x, ValueType::DOUBLE, mr);
     if (x.numel() == 0)
         return r;
     const keel::f64 *in  = x.doubleData();
@@ -319,7 +319,7 @@ Value log(const Value &x, Value *hint, keel::Allocator *mr)
         && hint->dims() == x.dims()) {
         r = keel::move(*hint);
     } else {
-        r = createLike(x, ValueType::DOUBLE, mr);
+        r = createLikeUninit(x, ValueType::DOUBLE, mr);
     }
     if (x.numel() == 0)
         return r;

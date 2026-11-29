@@ -90,7 +90,7 @@ Value abs(const Value &x, Value *hint, keel::Allocator *mr)
     // cancellation pitfalls). Keep the reference path for correctness.
     if (x.isComplex()) {
         if (x.isSingleComplex()) {
-            auto r = createLike(x, ValueType::SINGLE, mr);
+            auto r = createLikeUninit(x, ValueType::SINGLE, mr);
             keel::f32 *dst = r.singleDataMut();
             for (keel::usize i = 0; i < x.numel(); ++i)
                 dst[i] = keel::as<keel::f32>(keel::abs(x.complexData()[i]));
@@ -98,9 +98,12 @@ Value abs(const Value &x, Value *hint, keel::Allocator *mr)
         }
         if (x.isScalar())
             return Value::scalar(keel::abs(x.toComplex()), mr);
-        auto r = createLike(x, ValueType::DOUBLE, mr);
-        for (keel::usize i = 0; i < x.numel(); ++i)
-            r.doubleDataMut()[i] = keel::abs(x.complexData()[i]);
+        auto r = createLikeUninit(x, ValueType::DOUBLE, mr);
+        const keel::c64 *src = x.complexData();
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::usize n = x.numel();
+        for (keel::usize i = 0; i < n; ++i)
+            dst[i] = keel::abs(src[i]);
         return r;
     }
 
@@ -144,7 +147,7 @@ Value abs(const Value &x, Value *hint, keel::Allocator *mr)
         && hint->dims() == x.dims()) {
         r = keel::move(*hint);
     } else {
-        r = createLike(x, ValueType::DOUBLE, mr);
+        r = createLikeUninit(x, ValueType::DOUBLE, mr);
     }
     const keel::f64 *in  = x.doubleData();
     keel::f64       *out = r.doubleDataMut();

@@ -55,12 +55,41 @@ Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr)
     // accumulates into a row-totals vector with SIMD addInto. Net cost
     // floors at 1 read of M + 1 write of totals = roughly memory
     // bandwidth.
+    if (d == 1 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
+        && !x.isScalar() && !x.dims().isVector()) {
+        const keel::usize R = x.dims().rows(), C = x.dims().cols();
+        auto r = Value::matrixUninit(1, C, ValueType::DOUBLE, mr);
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::f64 *src = x.doubleData();
+        if (R == 2) {
+            for (keel::usize c = 0; c < C; ++c) {
+                const keel::f64 *col = src + c * 2;
+                dst[c] = col[0] + col[1];
+            }
+        } else if (R == 3) {
+            for (keel::usize c = 0; c < C; ++c) {
+                const keel::f64 *col = src + c * 3;
+                dst[c] = (col[0] + col[1]) + col[2];
+            }
+        } else if (R >= 64) {
+            for (keel::usize c = 0; c < C; ++c)
+                dst[c] = sumScan(src + c * R, R);
+        } else {
+            for (keel::usize c = 0; c < C; ++c) {
+                const keel::f64 *col = src + c * R;
+                keel::f64 acc = 0.0;
+                for (keel::usize i = 0; i < R; ++i) acc += col[i];
+                dst[c] = acc;
+            }
+        }
+        return r;
+    }
+
     if (d == 2 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
         && !x.isScalar() && !x.dims().isVector()) {
         const keel::usize R = x.dims().rows(), C = x.dims().cols();
         auto r = Value::matrix(R, 1, ValueType::DOUBLE, mr);
         keel::f64 *totals = r.doubleDataMut();
-        keel::fill(totals, totals + R, 0.0);
         const keel::f64 *src = x.doubleData();
         for (keel::usize c = 0; c < C; ++c)
             addInto(totals, src + c * R, R);
@@ -102,6 +131,26 @@ Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr)
 {
     if (dim <= 0) return mean(x, mr);
     const keel::i32 d = numkit::ops::resolveDim(x, dim, "mean");
+    if (d == 1 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
+        && !x.isScalar() && !x.dims().isVector()) {
+        const keel::usize R = x.dims().rows(), C = x.dims().cols();
+        auto r = Value::matrixUninit(1, C, ValueType::DOUBLE, mr);
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::f64 *src = x.doubleData();
+        const keel::f64 denom = keel::as<keel::f64>(R);
+        if (R >= 64) {
+            for (keel::usize c = 0; c < C; ++c)
+                dst[c] = sumScan(src + c * R, R) / denom;
+        } else {
+            for (keel::usize c = 0; c < C; ++c) {
+                const keel::f64 *col = src + c * R;
+                keel::f64 acc = 0.0;
+                for (keel::usize i = 0; i < R; ++i) acc += col[i];
+                dst[c] = acc / denom;
+            }
+        }
+        return r;
+    }
     return numkit::ops::applyAlongDim(x, d,
         [](keel::usize, keel::f64 *slice, keel::usize n) {
             keel::f64 acc = 0.0;

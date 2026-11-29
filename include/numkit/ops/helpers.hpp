@@ -90,8 +90,11 @@ inline keel::usize broadcastOffset3D(keel::usize r, keel::usize c, keel::usize p
 // definition; toolboxes going pure will include ops/value_factory.hpp directly.
 using ops::DimsArg;
 using ops::createMatrix;
+using ops::createMatrixUninit;
 using ops::createForDims;
+using ops::createForDimsUninit;
 using ops::createLike;
+using ops::createLikeUninit;
 
 // abs() for an integer-typed Value: MATLAB keeps the integer class and
 // SATURATES, so abs(intmin) -> intmax (abs(int8(-128))=127 int8); unsigned
@@ -355,23 +358,62 @@ Value elementwiseDouble(const Value &a, const Value &b, Op op, keel::Allocator *
 
     // Fast path: same dimensions, no broadcasting needed
     if (ar == br && ac == bc) {
-        auto r = Value::matrix(outR, outC, ValueType::DOUBLE, mr);
-        for (keel::usize i = 0; i < a.numel(); ++i)
-            r.doubleDataMut()[i] = op(a.doubleData()[i], b.doubleData()[i]);
+        auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, mr);
+        const keel::f64 *da = a.doubleData(), *db = b.doubleData();
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::usize n = a.numel();
+        for (keel::usize i = 0; i < n; ++i)
+            dst[i] = op(da[i], db[i]);
         return r;
     }
 
-    // General broadcasting: column-major indexing
-    auto r = Value::matrix(outR, outC, ValueType::DOUBLE, mr);
+    // Branch-free 2D broadcasting (column-major)
+    auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, mr);
     keel::f64 *dst = r.doubleDataMut();
     const keel::f64 *da = a.doubleData(), *db = b.doubleData();
-    for (keel::usize c = 0; c < outC; ++c) {
-        keel::usize ca = (ac == 1) ? 0 : c;
-        keel::usize cb = (bc == 1) ? 0 : c;
-        for (keel::usize row = 0; row < outR; ++row) {
-            keel::usize ra = (ar == 1) ? 0 : row;
-            keel::usize rb = (br == 1) ? 0 : row;
-            dst[c * outR + row] = op(da[ca * ar + ra], db[cb * br + rb]);
+    if (ar == outR && br == outR) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 *aCol = da + ((ac == 1) ? 0 : c * outR);
+            const keel::f64 *bCol = db + ((bc == 1) ? 0 : c * outR);
+            keel::f64 *dCol = dst + c * outR;
+            for (keel::usize row = 0; row < outR; ++row)
+                dCol[row] = op(aCol[row], bCol[row]);
+        }
+    } else if (ar == outR && br == 1) {
+        if (ac == outC && bc == 1) {
+            const keel::f64 sb = db[0];
+            const keel::usize n = outR * outC;
+            for (keel::usize i = 0; i < n; ++i)
+                dst[i] = op(da[i], sb);
+        } else {
+            for (keel::usize c = 0; c < outC; ++c) {
+                const keel::f64 *aCol = da + ((ac == 1) ? 0 : c * outR);
+                const keel::f64 sb = db[(bc == 1) ? 0 : c];
+                keel::f64 *dCol = dst + c * outR;
+                for (keel::usize row = 0; row < outR; ++row)
+                    dCol[row] = op(aCol[row], sb);
+            }
+        }
+    } else if (ar == 1 && br == outR) {
+        if (ac == 1 && bc == outC) {
+            const keel::f64 sa = da[0];
+            const keel::usize n = outR * outC;
+            for (keel::usize i = 0; i < n; ++i)
+                dst[i] = op(sa, db[i]);
+        } else {
+            for (keel::usize c = 0; c < outC; ++c) {
+                const keel::f64 sa = da[(ac == 1) ? 0 : c];
+                const keel::f64 *bCol = db + ((bc == 1) ? 0 : c * outR);
+                keel::f64 *dCol = dst + c * outR;
+                for (keel::usize row = 0; row < outR; ++row)
+                    dCol[row] = op(sa, bCol[row]);
+            }
+        }
+    } else {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::f64 sa = da[(ac == 1) ? 0 : c];
+            const keel::f64 sb = db[(bc == 1) ? 0 : c];
+            dst[c] = op(sa, sb);
         }
     }
     return r;
@@ -485,22 +527,47 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op, keel::Alloca
     }
 
     if (ar == br && ac == bc) {
-        auto r = Value::complexMatrix(outR, outC, mr);
-        for (keel::usize i = 0; i < ca.numel(); ++i)
-            r.complexDataMut()[i] = op(ca.complexData()[i], cb.complexData()[i]);
+        auto r = Value::complexMatrixUninit(outR, outC, mr);
+        const keel::c64 *da = ca.complexData(), *db = cb.complexData();
+        keel::c64 *dst = r.complexDataMut();
+        const keel::usize n = ca.numel();
+        for (keel::usize i = 0; i < n; ++i)
+            dst[i] = op(da[i], db[i]);
         return finalize(keel::move(r));
     }
 
-    auto r = Value::complexMatrix(outR, outC, mr);
+    auto r = Value::complexMatrixUninit(outR, outC, mr);
     keel::c64 *dst = r.complexDataMut();
     const keel::c64 *da = ca.complexData(), *db = cb.complexData();
-    for (keel::usize c = 0; c < outC; ++c) {
-        keel::usize cca = (ac == 1) ? 0 : c;
-        keel::usize ccb = (bc == 1) ? 0 : c;
-        for (keel::usize row = 0; row < outR; ++row) {
-            keel::usize ra = (ar == 1) ? 0 : row;
-            keel::usize rb = (br == 1) ? 0 : row;
-            dst[c * outR + row] = op(da[cca * ar + ra], db[ccb * br + rb]);
+    if (ar == outR && br == outR) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::c64 *aCol = da + ((ac == 1) ? 0 : c * outR);
+            const keel::c64 *bCol = db + ((bc == 1) ? 0 : c * outR);
+            keel::c64 *dCol = dst + c * outR;
+            for (keel::usize row = 0; row < outR; ++row)
+                dCol[row] = op(aCol[row], bCol[row]);
+        }
+    } else if (ar == outR && br == 1) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::c64 *aCol = da + ((ac == 1) ? 0 : c * outR);
+            const keel::c64 sb = db[(bc == 1) ? 0 : c];
+            keel::c64 *dCol = dst + c * outR;
+            for (keel::usize row = 0; row < outR; ++row)
+                dCol[row] = op(aCol[row], sb);
+        }
+    } else if (ar == 1 && br == outR) {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::c64 sa = da[(ac == 1) ? 0 : c];
+            const keel::c64 *bCol = db + ((bc == 1) ? 0 : c * outR);
+            keel::c64 *dCol = dst + c * outR;
+            for (keel::usize row = 0; row < outR; ++row)
+                dCol[row] = op(sa, bCol[row]);
+        }
+    } else {
+        for (keel::usize c = 0; c < outC; ++c) {
+            const keel::c64 sa = da[(ac == 1) ? 0 : c];
+            const keel::c64 sb = db[(bc == 1) ? 0 : c];
+            dst[c] = op(sa, sb);
         }
     }
     return finalize(keel::move(r));

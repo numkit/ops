@@ -211,7 +211,7 @@ void singularSquareSolve(T *A_lu, keel::usize n, T *B_work, keel::usize nrhs, T 
             for (keel::usize i = 0; i < m * k; ++i) B_buf[i] = keel::c64(B.elemAsDouble(i), 0.0);
             B_ptr = B_buf.data();
         }
-        Value X = Value::complexMatrix(n, k, mr);
+        Value X = Value::complexMatrixUninit(n, k, mr);
         if (!numkit::ops::la_solve(A_ptr, m, n, B_ptr, k, X.complexDataMut(), arena.allocator())) {
             if (m == n) {
                 keel::Array<keel::c64> A_work(m * n, arena.allocator());
@@ -247,7 +247,7 @@ void singularSquareSolve(T *A_lu, keel::usize n, T *B_work, keel::usize nrhs, T 
         B_ptr = B_buf.data();
     }
 
-    Value X = Value::matrix(n, k, ValueType::DOUBLE, mr);
+    Value X = Value::matrixUninit(n, k, ValueType::DOUBLE, mr);
     keel::f64 *Xd = X.doubleDataMut();
     if (!numkit::ops::la_solve(A_ptr, m, n, B_ptr, k, Xd, arena.allocator())) {
         if (m == n) {

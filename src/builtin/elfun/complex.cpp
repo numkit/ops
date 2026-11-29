@@ -10,6 +10,7 @@
 #include <numkit/value/error.hpp>
 
 #include <numkit/ops/helpers.hpp>
+#include <numkit/ops/binary_ops.hpp>
 
 
 namespace numkit::builtin {
@@ -24,17 +25,18 @@ Value real(const Value &x, keel::Allocator *mr)
     if (!x.isComplex())
         return x;
     if (x.isSingleComplex()) {
-        auto r = createLike(x, ValueType::SINGLE, p);
+        auto r = createLikeUninit(x, ValueType::SINGLE, p);
         keel::f32 *dst = r.singleDataMut();
-        for (keel::usize i = 0; i < x.numel(); ++i)
-            dst[i] = keel::as<keel::f32>(x.complexData()[i].real());
+        const keel::c64 *src = x.complexData();
+        const keel::usize n = x.numel();
+        for (keel::usize i = 0; i < n; ++i)
+            dst[i] = keel::as<keel::f32>(src[i].real());
         return r;
     }
     if (x.isScalar())
         return Value::scalar(x.toComplex().real(), p);
-    auto r = createLike(x, ValueType::DOUBLE, p);
-    for (keel::usize i = 0; i < x.numel(); ++i)
-        r.doubleDataMut()[i] = x.complexData()[i].real();
+    auto r = createLikeUninit(x, ValueType::DOUBLE, p);
+    ops::detail::complexRealLoop(x.complexData(), r.doubleDataMut(), x.numel());
     return r;
 }
 
@@ -49,17 +51,18 @@ Value imag(const Value &x, keel::Allocator *mr)
         return createLike(x, ValueType::DOUBLE, p);
     }
     if (x.isSingleComplex()) {
-        auto r = createLike(x, ValueType::SINGLE, p);
+        auto r = createLikeUninit(x, ValueType::SINGLE, p);
         keel::f32 *dst = r.singleDataMut();
-        for (keel::usize i = 0; i < x.numel(); ++i)
-            dst[i] = keel::as<keel::f32>(x.complexData()[i].imag());
+        const keel::c64 *src = x.complexData();
+        const keel::usize n = x.numel();
+        for (keel::usize i = 0; i < n; ++i)
+            dst[i] = keel::as<keel::f32>(src[i].imag());
         return r;
     }
     if (x.isScalar())
         return Value::scalar(x.toComplex().imag(), p);
-    auto r = createLike(x, ValueType::DOUBLE, p);
-    for (keel::usize i = 0; i < x.numel(); ++i)
-        r.doubleDataMut()[i] = x.complexData()[i].imag();
+    auto r = createLikeUninit(x, ValueType::DOUBLE, p);
+    ops::detail::complexImagLoop(x.complexData(), r.doubleDataMut(), x.numel());
     return r;
 }
 
@@ -68,6 +71,15 @@ Value conj(const Value &x, keel::Allocator *mr)
     keel::Allocator *p = mr;
     if (!x.isComplex())
         return x;
+    if (!x.isScalar() && !x.isSingleComplex()) {
+        auto r = createLikeUninit(x, ValueType::COMPLEX, p);
+        const keel::usize n = x.numel();
+        if (ops::detail::complexConjLoop(x.complexData(), r.complexDataMut(), n))
+            return r;
+        auto realOut = createLikeUninit(x, ValueType::DOUBLE, p);
+        ops::detail::complexRealLoop(r.complexData(), realOut.doubleDataMut(), n);
+        return realOut;
+    }
     return unaryComplex(x, [](const keel::c64 &c) { return keel::conj(c); }, p);
 }
 
