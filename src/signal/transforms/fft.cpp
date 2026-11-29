@@ -106,8 +106,8 @@ static Value fftAlongDim(const Value &x_in, keel::usize N_req, keel::i32 dim, ke
     }
 
     auto result = outIs3D
-        ? Value::matrix3d(outR, outC, outP, ValueType::COMPLEX, mr)
-        : Value::complexMatrix(outR, outC, mr);
+        ? Value::matrix3dUninit(outR, outC, outP, ValueType::COMPLEX, mr)
+        : Value::complexMatrixUninit(outR, outC, mr);
 
     const keel::usize dims[3] = {R, C, P};
     const auto layout = keel::fft::FftBatchLayout::from_col_major(
@@ -157,10 +157,13 @@ static Value fftAlongDim(const Value &x_in, keel::usize N_req, keel::i32 dim, ke
         }
         if (allReal) {
             auto realOut = outIs3D
-                ? Value::matrix3d(outR, outC, outP, ValueType::DOUBLE, mr)
-                : Value::matrix(outR, outC, ValueType::DOUBLE, mr);
-            for (keel::usize i = 0; i < realOut.numel(); ++i)
-                realOut.doubleDataMut()[i] = result.complexData()[i].real();
+                ? Value::matrix3dUninit(outR, outC, outP, ValueType::DOUBLE, mr)
+                : Value::matrixUninit(outR, outC, ValueType::DOUBLE, mr);
+            keel::f64 *dstRe = realOut.doubleDataMut();
+            const keel::c64 *srcCx = result.complexData();
+            const keel::usize total = realOut.numel();
+            for (keel::usize i = 0; i < total; ++i)
+                dstRe[i] = srcCx[i].real();
             return realOut;
         }
     }
