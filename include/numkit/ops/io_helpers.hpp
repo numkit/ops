@@ -70,7 +70,7 @@ inline Value shapeFreadOutput(const keel::f64 *values, keel::usize n,
         if (n == 0)
             return Value::matrix(0, 0, ValueType::DOUBLE, mr);
         Value M = Value::matrix(n, 1, ValueType::DOUBLE, mr);
-        keel::copy_n(M.doubleDataMut(), values, n);
+        keel::copy_n(values, n, M.doubleDataMut());
         return M;
     }
     keel::usize cols_out = (sz.cols == keel::Limits<keel::usize>::kMax)
@@ -79,7 +79,7 @@ inline Value shapeFreadOutput(const keel::f64 *values, keel::usize n,
     if (sz.rows == 0 || cols_out == 0)
         return Value::matrix(sz.rows, cols_out, ValueType::DOUBLE, mr);
     Value M = Value::matrix(sz.rows, cols_out, ValueType::DOUBLE, mr);
-    keel::copy_n(M.doubleDataMut(), values, n);
+    keel::copy_n(values, n, M.doubleDataMut());
     return M;
 }
 

@@ -51,10 +51,18 @@ balance_impl(const Value &A, bool noperm, keel::Allocator *mr)
 
     if (Aw.isComplex()) {
         keel::copy(Aw.complexData(), Aw.complexData() + n * n, R.B.complexDataMut());
-        keel::linalg::balance_matrix(R.B.complexDataMut(), n, !noperm, d.data(), perm.data());
+        (void)keel::linalg::balance_matrix(
+            !noperm,
+            keel::MutMatRef<keel::c64>({R.B.complexDataMut(), n * n}, n, n),
+            keel::MutArrayRef<keel::f64>(d.data(), n),
+            keel::MutArrayRef<keel::usize>(perm.data(), n));
     } else {
         keel::copy(Aw.doubleData(), Aw.doubleData() + n * n, R.B.doubleDataMut());
-        keel::linalg::balance_matrix(R.B.doubleDataMut(), n, !noperm, d.data(), perm.data());
+        (void)keel::linalg::balance_matrix(
+            !noperm,
+            keel::MutMatRef<keel::f64>({R.B.doubleDataMut(), n * n}, n, n),
+            keel::MutArrayRef<keel::f64>(d.data(), n),
+            keel::MutArrayRef<keel::usize>(perm.data(), n));
     }
 
     keel::f64 *pd = R.perm_col.doubleDataMut();

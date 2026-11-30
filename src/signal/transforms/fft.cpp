@@ -11,7 +11,6 @@
 #include <keel/complex.h>
 #include <keel/math.h>
 #include <numkit/signal/transforms/fft.hpp>
-#include <numkit/ops/fft/fft_kernels.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 
@@ -20,32 +19,6 @@
 
 #include "keel/fft.h"
 #include "keel/signal.h"
-
-
-// ── Low-level kernel forwarders to keel::fft::fft_kernels ───────────────────
-namespace numkit::ops::detail {
-
-void fftRadix2Impl(keel::c64 *buf, keel::usize N, const keel::c64 *W) {
-    keel::fft::fft_kernels::fft_radix2_inplace(buf, N, W);
-}
-
-void fftStockhamDispatch(keel::c64 *buf, keel::usize N, const keel::c64 *W) {
-    keel::fft::fft_kernels::fft_stockham_inplace(buf, N, W);
-}
-
-void fftRadix2SoaDispatch(keel::c64 *buf, keel::usize N, const keel::c64 *W) {
-    keel::fft::fft_kernels::fft_radix2_soa_inplace(buf, N, W);
-}
-
-void fftRadix4Pow4SoaDispatch(keel::c64 *buf, keel::usize N, const keel::c64 *W) {
-    keel::fft::fft_kernels::fft_radix4_soa_inplace(buf, N, W);
-}
-
-void fftSoaStagesDispatch(keel::f64 *re, keel::f64 *im, keel::usize N, const keel::c64 *W) {
-    keel::fft::fft_kernels::fft_soa_stages_inplace(re, im, N, W);
-}
-
-} // namespace numkit::ops::detail
 
 namespace numkit::signal {
 
@@ -110,41 +83,56 @@ static Value fftAlongDim(const Value &x_in, keel::usize N_req, keel::i32 dim, ke
         : Value::complexMatrixUninit(outR, outC, mr);
 
     const keel::usize dims[3] = {R, C, P};
-    const auto layout = keel::fft::FftBatchLayout::from_col_major(
+    const auto layoutRes = keel::fft::FftBatchLayout::from_col_major(
         keel::ArrayRef<keel::usize>(dims, 3),
         keel::as<keel::usize>(dim - 1),
         outAxisLen,
         outAxisLen);
+    if (!layoutRes.is_ok()) {
+        throw Error("fft: invalid batch layout",
+                    0, 0, "fft", "", "numkit:fft:invalidLayout");
+    }
+    const auto &layout = *layoutRes;
 
     keel::MutArrayRef<keel::c64> dstRef(result.complexDataMut(), result.numel());
 
+    keel::Error fftErr;
     if (x.isComplex()) {
         const auto kdir = (dir == +1) ? keel::fft::FftDirection::Forward : keel::fft::FftDirection::Inverse;
-        keel::fft::fft_batch(
+        fftErr = keel::fft::fft_batch(
             keel::ArrayRef<keel::c64>(x.complexData(), x.numel()),
-            dstRef,
             layout,
             kdir,
-            keel::fft::FftNormalization::Backward);
-    } else if (dir == +1) {
-        keel::fft::fft_batch_real(
-            keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
+            keel::fft::FftNormalization::Backward,
             dstRef,
+            mr);
+    } else if (dir == +1) {
+        fftErr = keel::fft::fft_batch_real(
+            keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
             layout,
-            keel::fft::FftNormalization::Backward);
+            keel::fft::FftNormalization::Backward,
+            dstRef,
+            mr);
     } else {
         // Real-input IFFT: IFFT(x) = conj(FFT(x)) / N since x is real.
-        keel::fft::fft_batch_real(
+        fftErr = keel::fft::fft_batch_real(
             keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
-            dstRef,
             layout,
-            keel::fft::FftNormalization::None);
-        const keel::f64 invN = 1.0 / keel::as<keel::f64>(outAxisLen);
-        keel::c64 *out = result.complexDataMut();
-        const keel::usize total = result.numel();
-        for (keel::usize i = 0; i < total; ++i) {
-            out[i] = keel::c64(out[i].real() * invN, -out[i].imag() * invN);
+            keel::fft::FftNormalization::None,
+            dstRef,
+            mr);
+        if (fftErr.is_ok()) {
+            const keel::f64 invN = 1.0 / keel::as<keel::f64>(outAxisLen);
+            keel::c64 *out = result.complexDataMut();
+            const keel::usize total = result.numel();
+            for (keel::usize i = 0; i < total; ++i) {
+                out[i] = keel::c64(out[i].real() * invN, -out[i].imag() * invN);
+            }
         }
+    }
+    if (!fftErr.is_ok()) {
+        throw Error("fft: batch transform failed",
+                    0, 0, "fft", "", "numkit:fft:failed");
     }
 
     // ifft: downgrade to real when every imaginary part is within tolerance.

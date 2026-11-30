@@ -26,8 +26,9 @@ namespace {
                                  const keel::f64 *xq, keel::usize nq, keel::Allocator *mr)
 {
     keel::Array<keel::f64> yq(nq, mr);
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, {yq.data(), nq}, keel::interp::Interp1Method::Spline,
-                        keel::interp::ExtrapMode::Default, 0.0, mr);
+    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Spline,
+                                            keel::interp::ExtrapMode::Default, 0.0};
+    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -35,8 +36,9 @@ namespace {
                                 const keel::f64 *xq, keel::usize nq, keel::Allocator *mr)
 {
     keel::Array<keel::f64> yq(nq, mr);
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, {yq.data(), nq}, keel::interp::Interp1Method::Pchip,
-                        keel::interp::ExtrapMode::Default, 0.0, mr);
+    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Pchip,
+                                            keel::interp::ExtrapMode::Default, 0.0};
+    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -47,8 +49,9 @@ namespace {
         throw Error("makima: need at least 2 data points",
                      0, 0, "makima", "", "numkit:makima:tooFewPoints");
     keel::Array<keel::f64> yq(nq, mr);
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, {yq.data(), nq}, keel::interp::Interp1Method::Makima,
-                        keel::interp::ExtrapMode::Default, 0.0, mr);
+    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Makima,
+                                            keel::interp::ExtrapMode::Default, 0.0};
+    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -119,6 +122,7 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
 
     const keel::interp::Interp1Method km = parseInterp1Method(method);
     const keel::interp::ExtrapMode ke = toKeelExtrap(mode);
+    const keel::interp::Interp1Options opts{km, ke, fill};
     const keel::f64 *xd = x.doubleData();
     const keel::f64 *xqd = xq.doubleData();
 
@@ -130,8 +134,8 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
             throw Error("interp1: x and y must have same length",
                          0, 0, "interp1", "", "numkit:interp1:lengthMismatch");
         keel::Array<keel::f64> yq(nq, scratch.allocator());
-        (void)keel::interp::interp1({xd, n}, {y.doubleData(), n}, {xqd, nq}, {yq.data(), nq},
-                            km, ke, fill, scratch.allocator());
+        (void)keel::interp::interp1({xd, n}, {y.doubleData(), n}, {xqd, nq}, opts,
+                            {yq.data(), nq}, scratch.allocator());
         return packInterpResult(yq.data(), yq.size(), xq, mr);
     }
 
@@ -148,8 +152,8 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
     auto out = Value::matrix(nq, yc, ValueType::DOUBLE, mr);
     keel::f64 *od = out.doubleDataMut();
     for (keel::usize j = 0; j < yc; ++j) {
-        (void)keel::interp::interp1({xd, n}, {yd + j * yr, n}, {xqd, nq}, {od + j * nq, nq},
-                            km, ke, fill, scratch.allocator());
+        (void)keel::interp::interp1({xd, n}, {yd + j * yr, n}, {xqd, nq}, opts,
+                            {od + j * nq, nq}, scratch.allocator());
     }
     return out;
 }
@@ -166,6 +170,18 @@ keel::interp::Interp2Method parseInterp2Method(keel::StringRef m, bool allowSepa
                      0, 0, "interp2", "", "numkit:interp2:unsupportedMethod");
     throw Error(keel::format("interp2: unknown method '{}'", m),
                  0, 0, "interp2", "", "numkit:interp2:badMethod");
+}
+
+keel::interp::Interp3Method parseInterp3Method(keel::StringRef m)
+{
+    if (m.empty() || m.equals_ignore_ascii_case("linear"))  return keel::interp::Interp3Method::Linear;
+    if (m.equals_ignore_ascii_case("nearest"))              return keel::interp::Interp3Method::Nearest;
+    if (m.equals_ignore_ascii_case("cubic") || m.equals_ignore_ascii_case("spline") ||
+        m.equals_ignore_ascii_case("pchip") || m.equals_ignore_ascii_case("makima"))
+        throw Error(keel::format("interp3: '{}' method not yet supported (linear / nearest available)", m),
+                     0, 0, "interp3", "", "numkit:interp3:unsupportedMethod");
+    throw Error(keel::format("interp3: unknown method '{}'", m),
+                 0, 0, "interp3", "", "numkit:interp3:badMethod");
 }
 
 void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *axis)
@@ -254,7 +270,7 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Array<keel::f64> Vd(R * C, scratch.allocator());
     if (V.type() == ValueType::DOUBLE)
-        keel::copy_n(Vd.data(), V.doubleData(), R * C);
+        keel::copy_n(V.doubleData(), R * C, Vd.data());
     else
         for (keel::usize i = 0; i < R * C; ++i) Vd[i] = V.elemAsDouble(i);
 
@@ -274,9 +290,10 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
             yqv[i] = Yq.isScalar() ? Yq.elemAsDouble(0) : Yq.elemAsDouble(i);
         }
         auto out = Value::matrix(shapeRef.dims().rows(), shapeRef.dims().cols(), ValueType::DOUBLE, mr);
-        (void)keel::interp::interp2_pointwise(Vd.as_ref(), R, C, {xGrid, C}, {yGrid, R},
-                                      xqv.as_ref(), yqv.as_ref(), {out.doubleDataMut(), nq},
-                                      m, scratch.allocator());
+        (void)keel::interp::interp2_pointwise(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
+                                      {xGrid, C}, {yGrid, R},
+                                      xqv.as_ref(), yqv.as_ref(), m,
+                                      {out.doubleDataMut(), nq}, scratch.allocator());
         return out;
     }
 
@@ -290,9 +307,11 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
         for (keel::usize j = 0; j < nx; ++j) xqv[j] = Xq.elemAsDouble(j);
         for (keel::usize i = 0; i < ny; ++i) yqv[i] = Yq.elemAsDouble(i);
         auto out = Value::matrix(ny, nx, ValueType::DOUBLE, mr);
-        (void)keel::interp::interp2_grid(Vd.as_ref(), R, C, {xGrid, C}, {yGrid, R},
-                                 xqv.as_ref(), yqv.as_ref(), {out.doubleDataMut(), nx * ny},
-                                 m, scratch.allocator());
+        (void)keel::interp::interp2_grid(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
+                                 {xGrid, C}, {yGrid, R},
+                                 xqv.as_ref(), yqv.as_ref(), m,
+                                 keel::MutMatRef<keel::f64>({out.doubleDataMut(), nx * ny}, ny, nx),
+                                 scratch.allocator());
         return out;
     }
 
@@ -325,11 +344,11 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
     validateMonotonicAscending(yGrid, R, "Y");
     validateMonotonicAscending(zGrid, P, "Z");
 
-    const keel::interp::Interp2Method m = parseInterp2Method(method);
+    const keel::interp::Interp3Method m = parseInterp3Method(method);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Array<keel::f64> Vd(R * C * P, scratch.allocator());
     if (V.type() == ValueType::DOUBLE)
-        keel::copy_n(Vd.data(), V.doubleData(), R * C * P);
+        keel::copy_n(V.doubleData(), R * C * P, Vd.data());
     else
         for (keel::usize i = 0; i < R * C * P; ++i) Vd[i] = V.elemAsDouble(i);
 
@@ -344,9 +363,10 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
         zqv[i] = Zq.elemAsDouble(i);
     }
     auto out = Value::matrix(qd.rows(), qd.cols(), ValueType::DOUBLE, mr);
-    (void)keel::interp::interp3_pointwise(Vd.as_ref(), R, C, P, {xGrid, C}, {yGrid, R}, {zGrid, P},
+    (void)keel::interp::interp3_pointwise(keel::VolRef<keel::f64>(Vd.as_ref(), R, C, P),
+                                  {xGrid, C}, {yGrid, R}, {zGrid, P},
                                   xqv.as_ref(), yqv.as_ref(), zqv.as_ref(),
-                                  {out.doubleDataMut(), nq}, m);
+                                  m, {out.doubleDataMut(), nq});
     return out;
 }
 

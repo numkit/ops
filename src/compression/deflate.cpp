@@ -50,9 +50,8 @@ keel::Array<keel::u8> inflateRaw(const keel::u8 *src, keel::usize len,
     keel::compress::InflateOptions opts;
     opts.expected_size_hint = expectedSizeHint;
     opts.max_output_bytes = maxOutputBytes;
-    opts.allocator = alloc;
 
-    auto res = keel::compress::inflate_raw(toRef(src, len), opts);
+    auto res = keel::compress::inflate_raw(toRef(src, len), opts, alloc);
     if (!res) {
         throwInflateError(res.error());
     }
@@ -91,9 +90,8 @@ keel::Array<keel::u8> zlibDecompress(const keel::u8 *src, keel::usize len,
     keel::compress::InflateOptions opts;
     opts.expected_size_hint = expectedSizeHint;
     opts.max_output_bytes = maxOutputBytes;
-    opts.allocator = alloc;
 
-    auto inflated = keel::compress::inflate_raw(toRef(src + 2, len - 6), opts);
+    auto inflated = keel::compress::inflate_raw(toRef(src + 2, len - 6), opts, alloc);
     if (!inflated) {
         throwInflateError(inflated.error());
     }

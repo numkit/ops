@@ -1191,7 +1191,7 @@ Value find(const Value &x, keel::Allocator *mr)
     auto r = rowResult ? Value::matrix(1, indices.size(), ValueType::DOUBLE, mr)
                        : Value::matrix(indices.size(), 1, ValueType::DOUBLE, mr);
     if (!indices.empty())
-        keel::copy_n(r.doubleDataMut(), indices.data(), indices.size());
+        keel::copy_n(indices.data(), indices.size(), r.doubleDataMut());
     return r;
 }
 

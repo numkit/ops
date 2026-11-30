@@ -68,7 +68,7 @@ keel::Array<keel::f64> readPolyAsDouble(const Value &p, const char *fn, keel::Al
 {
     auto out = Value::matrix(1, n, ValueType::DOUBLE, mr);
     if (n > 0)
-        keel::copy_n(out.doubleDataMut(), v, n);
+        keel::copy_n(v, n, out.doubleDataMut());
     return out;
 }
 

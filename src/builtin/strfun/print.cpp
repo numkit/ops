@@ -21,15 +21,15 @@ keel::String dispFormat(const Value &a)
     keel::String out;
     auto appendDouble = [&](keel::f64 v) {
         char buf[64];
-        out.append(keel::format_f64_general_to(buf, v, 6));
+        out.append(keel::format_f64_general_to(v, 6, buf));
     };
     auto appendLL = [&](keel::i64 v) {
         char buf[32];
-        out.append(keel::format_i64_to(buf, v));
+        out.append(keel::format_i64_to(v, buf));
     };
     auto appendUSize = [&](keel::usize v) {
         char buf[32];
-        out.append(keel::format_u64_to(buf, keel::as<keel::u64>(v)));
+        out.append(keel::format_u64_to(keel::as<keel::u64>(v), buf));
     };
 
     if (a.isChar()) {

@@ -667,7 +667,9 @@ keel::Array<keel::u8> writeTiffToBytes(const Value &A, keel::StringRef compressi
     opts.compression = parseTiffCompression(compression);
     auto packed = packTiffImage(A);
 
-    auto res = keel::imagefile::encode_tiff(packed.view(), opts, existing);
+    auto res = existing.empty()
+        ? keel::imagefile::encode_tiff(packed.view(), opts)
+        : keel::imagefile::encode_tiff(packed.view(), existing, opts);
     if (!res) {
         throw Error("imwrite TIFF: failed to encode TIFF",
                     0, 0, "imwrite", "", "numkit:imwrite:tiff");

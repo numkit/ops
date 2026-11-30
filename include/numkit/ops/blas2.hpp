@@ -5,6 +5,9 @@
 
 namespace numkit::ops {
 
+using keel::linalg::blas::gemv;
+using keel::linalg::blas::ger;
+
 using keel::linalg::gemv;
 using keel::linalg::ger;
 

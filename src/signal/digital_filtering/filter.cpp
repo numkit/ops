@@ -249,9 +249,9 @@ static FilterState runFilter(const FilterPlan &p, const Value &b,
                                    xd + s * p.sigLen, p.sigLen,
                                    ziRun, ziRunLen,
                                    p.stateLen ? zf.data() : nullptr, scratch.allocator());
-        keel::copy_n(y + s * p.sigLen, out.data(), p.sigLen);
+        keel::copy_n(out.data(), p.sigLen, y + s * p.sigLen);
         if (p.stateLen)
-            keel::copy_n(zfData + s * p.stateLen, zf.data(), p.stateLen);
+            keel::copy_n(zf.data(), p.stateLen, zfData + s * p.stateLen);
     }
     return {keel::move(r), keel::move(zfv)};
 }
@@ -300,10 +300,10 @@ Value filtfilt(const Value &b, const Value &a, const Value &x, keel::Allocator *
 
     auto r = createLike(x, ValueType::DOUBLE, mr);
     if (nx == 0) return r;
-    const keel::signal::SignalStatus st = keel::signal::filtfilt(
+    const keel::Error err = keel::signal::filtfilt(
         keel::ArrayRef<keel::f64>(bd, nb), keel::ArrayRef<keel::f64>(ad, na),
         keel::ArrayRef<keel::f64>(xd, nx), keel::MutArrayRef<keel::f64>(r.doubleDataMut(), nx), mr);
-    if (st == keel::signal::SignalStatus::kZeroLeadingCoeff)
+    if (err.code == keel::ErrorCode::Singular)
         throw Error("filtfilt: a(1) must be nonzero",
                      0, 0, "filtfilt", "", "numkit:filtfilt:zeroLead");
     return r;

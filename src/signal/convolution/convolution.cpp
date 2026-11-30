@@ -188,18 +188,20 @@ deconv(const Value &bIn, const Value &aIn, keel::Allocator *mr)
 
     const keel::usize nb = b.numel(), na = a.numel();
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> q(scratch.allocator()), rem(scratch.allocator());
-    const keel::signal::SignalStatus st = keel::signal::deconv(
+    auto res = keel::signal::deconv(
         keel::ArrayRef<keel::f64>(b.doubleData(), nb),
-        keel::ArrayRef<keel::f64>(a.doubleData(), na), q, rem, scratch.allocator());
-    if (st == keel::signal::SignalStatus::kZeroLeadingCoeff)
+        keel::ArrayRef<keel::f64>(a.doubleData(), na),
+        scratch.allocator());
+    if (!res.is_ok())
         throw Error("deconv: leading coefficient is zero",
                      0, 0, "deconv", "", "numkit:deconv:zeroLead");
 
+    const auto &q = res->q;
+    const auto &rem = res->r;
     auto qv = Value::matrix(1, q.size(), ValueType::DOUBLE, mr);
-    if (!q.empty()) keel::copy_n(qv.doubleDataMut(), q.data(), q.size());
+    if (!q.empty()) keel::copy_n(q.data(), q.size(), qv.doubleDataMut());
     auto rv = Value::matrix(1, rem.size(), ValueType::DOUBLE, mr);
-    if (!rem.empty()) keel::copy_n(rv.doubleDataMut(), rem.data(), rem.size());
+    if (!rem.empty()) keel::copy_n(rem.data(), rem.size(), rv.doubleDataMut());
     return keel::make_tuple(keel::move(qv), keel::move(rv));
 }
 
@@ -219,12 +221,12 @@ xcorr(const Value &xIn, const Value &yIn, keel::Allocator *mr)
 
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         keel::Array<keel::c64> xc(nx, scratch.allocator()), yc(ny, scratch.allocator());
-        if (xIn.isComplex()) keel::copy_n(xc.data(), xIn.complexData(), nx);
+        if (xIn.isComplex()) keel::copy_n(xIn.complexData(), nx, xc.data());
         else for (keel::usize i = 0; i < nx; ++i) xc[i] = keel::c64(xIn.elemAsDouble(i), 0.0);
-        if (yIn.isComplex()) keel::copy_n(yc.data(), yIn.complexData(), ny);
+        if (yIn.isComplex()) keel::copy_n(yIn.complexData(), ny, yc.data());
         else for (keel::usize i = 0; i < ny; ++i) yc[i] = keel::c64(yIn.elemAsDouble(i), 0.0);
 
-        (void)keel::signal::xcorr_c64(
+        (void)keel::signal::xcorr(
             xc.as_ref(), yc.as_ref(),
             keel::MutArrayRef<keel::c64>(r.complexDataMut(), nc),
             keel::MutArrayRef<keel::f64>(lags.doubleDataMut(), nc),
@@ -257,32 +259,34 @@ keel::Tuple<Value, Value>
 xcov(const Value &x, const Value &y, keel::i32 maxlag,
      keel::StringRef scaleopt, keel::Allocator *mr)
 {
-    keel::signal::XcorrScale sc = keel::signal::XcorrScale::kNone;
+    keel::signal::XcorrScale sc = keel::signal::XcorrScale::None;
     if (scaleopt.equals_ignore_ascii_case("biased")) {
-        sc = keel::signal::XcorrScale::kBiased;
+        sc = keel::signal::XcorrScale::Biased;
     } else if (scaleopt.equals_ignore_ascii_case("unbiased")) {
-        sc = keel::signal::XcorrScale::kUnbiased;
+        sc = keel::signal::XcorrScale::Unbiased;
     } else if (scaleopt.equals_ignore_ascii_case("coeff") ||
                scaleopt.equals_ignore_ascii_case("normalized")) {
-        sc = keel::signal::XcorrScale::kCoeff;
+        sc = keel::signal::XcorrScale::Coeff;
     } else if (!(scaleopt.empty() || scaleopt.equals_ignore_ascii_case("none"))) {
         throw Error("xcov: scaleopt must be 'none', 'biased', 'unbiased', or 'coeff'",
                      0, 0, "xcov", "", "numkit:xcov:badScaleopt");
     }
 
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> cOut(scratch.allocator()), lOut(scratch.allocator());
-    (void)keel::signal::xcov(
-        keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
-        keel::ArrayRef<keel::f64>(y.doubleData(), y.numel()),
-        maxlag, sc, cOut, lOut, scratch.allocator());
-
+    const keel::usize outLen = keel::signal::xcov_length(x.numel(), y.numel(), maxlag);
     const bool colOut = (x.dims().rows() > 1 && x.dims().cols() == 1) && (maxlag < 0);
-    Value cv = colOut ? Value::matrix(cOut.size(), 1, ValueType::DOUBLE, mr)
-                      : Value::matrix(1, cOut.size(), ValueType::DOUBLE, mr);
-    Value lv = Value::matrix(1, lOut.size(), ValueType::DOUBLE, mr);
-    if (!cOut.empty()) keel::copy_n(cv.doubleDataMut(), cOut.data(), cOut.size());
-    if (!lOut.empty()) keel::copy_n(lv.doubleDataMut(), lOut.data(), lOut.size());
+    Value cv = colOut ? Value::matrix(outLen, 1, ValueType::DOUBLE, mr)
+                      : Value::matrix(1, outLen, ValueType::DOUBLE, mr);
+    Value lv = Value::matrix(1, outLen, ValueType::DOUBLE, mr);
+    if (outLen > 0) {
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        (void)keel::signal::xcov(
+            keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
+            keel::ArrayRef<keel::f64>(y.doubleData(), y.numel()),
+            maxlag, sc,
+            keel::MutArrayRef<keel::f64>(cv.doubleDataMut(), outLen),
+            keel::MutArrayRef<keel::f64>(lv.doubleDataMut(), outLen),
+            scratch.allocator());
+    }
     return keel::make_tuple(keel::move(cv), keel::move(lv));
 }
 
@@ -300,7 +304,7 @@ Value cropConv2(const keel::f64 *full, keel::usize fullR, keel::usize fullC, kee
 {
     if (shape == "full") {
         auto out = Value::matrix(fullR, fullC, ValueType::DOUBLE, mr);
-        keel::copy_n(out.doubleDataMut(), full, fullR * fullC);
+        keel::copy_n(full, fullR * fullC, out.doubleDataMut());
         return out;
     }
     if (shape == "same") {

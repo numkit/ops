@@ -48,7 +48,11 @@ cdf2rdf(const Value &V, const Value &D, keel::Allocator *mr)
 
     auto VRout = Value::matrix(n, n, ValueType::DOUBLE, mr);
     auto DRout = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    if (!keel::linalg::cdf2rdf(Vc.data(), Dc.data(), n, VRout.doubleDataMut(), DRout.doubleDataMut())) {
+    if (!keel::linalg::cdf2rdf(
+            keel::MatRef<keel::c64>(Vc.as_ref(), n, n),
+            keel::MatRef<keel::c64>(Dc.as_ref(), n, n),
+            keel::MutMatRef<keel::f64>({VRout.doubleDataMut(), n * n}, n, n),
+            keel::MutMatRef<keel::f64>({DRout.doubleDataMut(), n * n}, n, n)).is_ok()) {
         throw Error("cdf2rdf: complex eigenvalues must come in conjugate pairs",
                     0, 0, "cdf2rdf", "", "numkit:cdf2rdf:badPair");
     }
@@ -84,7 +88,11 @@ rsf2csf(const Value &UR, const Value &TR, keel::Allocator *mr)
 
     auto Uout = Value::matrix(n, n, ValueType::COMPLEX, mr);
     auto Tout = Value::matrix(n, n, ValueType::COMPLEX, mr);
-    keel::linalg::rsf2csf(Ur.data(), Tr.data(), n, Uout.complexDataMut(), Tout.complexDataMut());
+    (void)keel::linalg::rsf2csf(
+        keel::MatRef<keel::f64>(Ur.as_ref(), n, n),
+        keel::MatRef<keel::f64>(Tr.as_ref(), n, n),
+        keel::MutMatRef<keel::c64>({Uout.complexDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::c64>({Tout.complexDataMut(), n * n}, n, n));
     return keel::make_tuple(keel::move(Uout), keel::move(Tout));
 }
 

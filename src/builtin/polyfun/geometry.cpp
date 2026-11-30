@@ -26,7 +26,7 @@ keel::Array<keel::f64> toDoubleArray(const Value &v, keel::Allocator *alloc)
     const keel::usize n = v.numel();
     keel::Array<keel::f64> out(n, alloc);
     if (v.type() == ValueType::DOUBLE && n > 0) {
-        keel::copy_n(out.data(), v.doubleData(), n);
+        keel::copy_n(v.doubleData(), n, out.data());
     } else {
         for (keel::usize i = 0; i < n; ++i) out[i] = v.elemAsDouble(i);
     }
@@ -48,7 +48,8 @@ Value polyarea(const Value &x, const Value &y, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto xd = toDoubleArray(x, scratch.allocator());
     auto yd = toDoubleArray(y, scratch.allocator());
-    return Value::scalar(keel::geom::polyarea(xd.as_ref(), yd.as_ref()), mr);
+    const auto res = keel::geom::polyarea(xd.as_ref(), yd.as_ref());
+    return Value::scalar(res.value_or(0.0), mr);
 }
 
 // ── inpolygon ────────────────────────────────────────────────────────
@@ -69,7 +70,7 @@ Value inpolygon(const Value &xq, const Value &yq, const Value &xv,
     auto yqd = toDoubleArray(yq, scratch.allocator());
     auto xvd = toDoubleArray(xv, scratch.allocator());
     auto yvd = toDoubleArray(yv, scratch.allocator());
-    keel::geom::inpolygon(xqd.as_ref(), yqd.as_ref(), xvd.as_ref(), yvd.as_ref(),
+    (void)keel::geom::inpolygon(xqd.as_ref(), yqd.as_ref(), xvd.as_ref(), yvd.as_ref(),
                     keel::MutArrayRef<keel::u8>(out.logicalDataMut(), nQ));
     return out;
 }
@@ -92,7 +93,10 @@ Value convhull(const Value &x, const Value &y, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto xd = toDoubleArray(x, scratch.allocator());
     auto yd = toDoubleArray(y, scratch.allocator());
-    keel::Array<keel::usize> hull = keel::geom::convhull(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    auto hullRes = keel::geom::convhull(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    keel::Array<keel::usize> hull = hullRes.is_ok()
+        ? keel::move(*hullRes)
+        : keel::Array<keel::usize>(scratch.allocator());
     auto out = Value::matrix(hull.size(), 1, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     for (keel::usize i = 0; i < hull.size(); ++i)
@@ -113,8 +117,10 @@ Value boundary(const Value &x, const Value &y, keel::f64 shrink, keel::Allocator
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto xd = toDoubleArray(x, scratch.allocator());
     auto yd = toDoubleArray(y, scratch.allocator());
-    keel::Array<keel::usize> poly =
-        keel::geom::boundary(xd.as_ref(), yd.as_ref(), shrink, scratch.allocator());
+    auto polyRes = keel::geom::boundary(xd.as_ref(), yd.as_ref(), shrink, scratch.allocator());
+    keel::Array<keel::usize> poly = polyRes.is_ok()
+        ? keel::move(*polyRes)
+        : keel::Array<keel::usize>(scratch.allocator());
     auto out = Value::matrix(poly.size(), 1, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     for (keel::usize i = 0; i < poly.size(); ++i)
@@ -135,8 +141,10 @@ Value delaunay(const Value &x, const Value &y, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto xd = toDoubleArray(x, scratch.allocator());
     auto yd = toDoubleArray(y, scratch.allocator());
-    keel::Array<keel::geom::Triangle> tris =
-        keel::geom::delaunay(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    auto trisRes = keel::geom::delaunay(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    keel::Array<keel::geom::Triangle> tris = trisRes.is_ok()
+        ? keel::move(*trisRes)
+        : keel::Array<keel::geom::Triangle>(scratch.allocator());
     const keel::usize M = tris.size();
     auto out = Value::matrix(M, 3, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
@@ -209,7 +217,7 @@ Value griddata(const Value &x, const Value &y, const Value &v,
     auto xqd = toDoubleArray(xq, scratch.allocator());
     auto yqd = toDoubleArray(yq, scratch.allocator());
     (void)keel::geom::griddata(xd.as_ref(), yd.as_ref(), vd.as_ref(), xqd.as_ref(), yqd.as_ref(),
-                         keel::MutArrayRef<keel::f64>(out.doubleDataMut(), nq), method,
+                         method, keel::MutArrayRef<keel::f64>(out.doubleDataMut(), nq),
                          scratch.allocator());
     return out;
 }
@@ -238,8 +246,8 @@ Value histcounts2(const Value &x, const Value &y, const Value &xedgesV,
     auto yd = toDoubleArray(y, scratch.allocator());
     auto xe = toDoubleArray(xedgesV, scratch.allocator());
     auto ye = toDoubleArray(yedgesV, scratch.allocator());
-    keel::geom::histcounts2(xd.as_ref(), yd.as_ref(), xe.as_ref(), ye.as_ref(),
-                      keel::MutArrayRef<keel::f64>(out.doubleDataMut(), nx * ny));
+    (void)keel::geom::histcounts2(xd.as_ref(), yd.as_ref(), xe.as_ref(), ye.as_ref(),
+                      keel::MutMatRef<keel::f64>({out.doubleDataMut(), nx * ny}, nx, ny));
     return out;
 }
 
@@ -262,10 +270,13 @@ Value griddatan(const Value &Xv, const Value &vv, const Value &xi,
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     if (method == "nearest") {
+        if (k == 0) return out;
         auto xd = toDoubleArray(Xv, scratch.allocator());
         auto vd = toDoubleArray(vv, scratch.allocator());
         auto xid = toDoubleArray(xi, scratch.allocator());
-        (void)keel::geom::griddatan_nearest(xd.as_ref(), m, n, vd.as_ref(), xid.as_ref(), k,
+        (void)keel::geom::griddatan_nearest(keel::MatRef<keel::f64>(xd.as_ref(), m, n),
+                                      vd.as_ref(),
+                                      keel::MatRef<keel::f64>(xid.as_ref(), k, n),
                                       keel::MutArrayRef<keel::f64>(out.doubleDataMut(), k));
         return out;
     }
@@ -277,6 +288,7 @@ Value griddatan(const Value &Xv, const Value &vv, const Value &xi,
                         "is a v1 KNOWN GAP)",
                          0, 0, "griddatan", "",
                          "numkit:griddatan:linearNDUnsupported");
+        if (k == 0) return out;
         auto xd = toDoubleArray(Xv, scratch.allocator());
         auto vd = toDoubleArray(vv, scratch.allocator());
         auto xid = toDoubleArray(xi, scratch.allocator());
@@ -285,8 +297,9 @@ Value griddatan(const Value &Xv, const Value &vv, const Value &xi,
                              vd.as_ref(),
                              keel::ArrayRef<keel::f64>(xid.data(), k),
                              keel::ArrayRef<keel::f64>(xid.data() + k, k),
+                             keel::geom::ScatteredMethod::Linear,
                              keel::MutArrayRef<keel::f64>(out.doubleDataMut(), k),
-                             keel::geom::ScatteredMethod::Linear, scratch.allocator());
+                             scratch.allocator());
         return out;
     }
 
@@ -315,10 +328,27 @@ MatchpairsResult matchpairs(const Value &C, keel::f64 cU, keel::StringRef mode,
 
     const keel::usize rows = C.dims().rows();
     const keel::usize cols = C.dims().cols();
+    if (rows == 0 || cols == 0) {
+        MatchpairsResult result;
+        result.M = Value::matrix(0, 2, ValueType::DOUBLE, mr);
+        result.uR = Value::matrix(rows, 1, ValueType::DOUBLE, mr);
+        for (keel::usize r = 0; r < rows; ++r)
+            result.uR.doubleDataMut()[r] = keel::as<keel::f64>(r + 1);
+        result.uC = Value::matrix(cols, 1, ValueType::DOUBLE, mr);
+        for (keel::usize c = 0; c < cols; ++c)
+            result.uC.doubleDataMut()[c] = keel::as<keel::f64>(c + 1);
+        return result;
+    }
+
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto cd = toDoubleArray(C, scratch.allocator());
-    keel::geom::MatchpairsOutput mp =
-        keel::geom::matchpairs(cd.as_ref(), rows, cols, cU, maximise, scratch.allocator());
+    auto mpRes = keel::geom::matchpairs(keel::MatRef<keel::f64>(cd.as_ref(), rows, cols),
+                                        cU, maximise, scratch.allocator());
+    if (!mpRes.is_ok()) {
+        throw Error("matchpairs: invalid cost matrix",
+                    0, 0, "matchpairs", "", "numkit:matchpairs:invalidCost");
+    }
+    const keel::geom::MatchpairsResult &mp = *mpRes;
 
     MatchpairsResult result;
     const keel::usize nm = mp.matches.size();

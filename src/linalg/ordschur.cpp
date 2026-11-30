@@ -80,7 +80,11 @@ keel::Tuple<Value, Value> ordschur(const Value &U, const Value &T,
         for (keel::usize i = 0; i < n; ++i) sel[i] = (select.elemAsDouble(i) != 0.0) ? 1 : 0;
     }
 
-    keel::linalg::ordschur_complex(Uc, Tc, n, sel.data(), mr);
+    (void)keel::linalg::ordschur_complex(
+        sel.as_ref(),
+        keel::MutMatRef<keel::c64>({Uc, n * n}, n, n),
+        keel::MutMatRef<keel::c64>({Tc, n * n}, n, n),
+        mr);
 
     return {detail::narrowDoubleToSingleIf(detail::narrow_if_real(U_out, mr), wantSingle, mr),
             detail::narrowDoubleToSingleIf(detail::narrow_if_real(T_out, mr), wantSingle, mr)};

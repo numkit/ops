@@ -72,13 +72,13 @@ Value repmat(const Value &x, keel::usize m, keel::usize n, keel::usize p, keel::
                 for (keel::usize rTile = 0; rTile < m; ++rTile) {
                     keel::f64 *colDst = firstPage + (cTile * C + c) * outR
                                                  + rTile * R;
-                    keel::copy_n(colDst, colSrc, R);
+                    keel::copy_n(colSrc, R, colDst);
                 }
             }
         }
         for (keel::usize pTile = 1; pTile < p; ++pTile) {
             keel::f64 *targetPage = dst + (pTile * P + srcPage) * outR * outC;
-            keel::copy_n(targetPage, firstPage, outR * outC);
+            keel::copy_n(firstPage, outR * outC, targetPage);
         }
     }
     return r;
@@ -451,7 +451,7 @@ Value rot90(const Value &x, keel::i32 k, keel::Allocator *mr)
         auto r = is3D ? Value::matrix3d(R, C, P, ValueType::DOUBLE, mr)
                       : Value::matrix(R, C, ValueType::DOUBLE, mr);
         if (x.numel() > 0)
-            keel::copy_n(r.doubleDataMut(), x.doubleData(), x.numel());
+            keel::copy_n(x.doubleData(), x.numel(), r.doubleDataMut());
         return r;
     }
 
@@ -933,7 +933,7 @@ Value paddata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side
         if (R > 0 && C > 0) {
             const keel::f64 *src = v.doubleData();
             for (keel::usize c = 0; c < C; ++c)
-                keel::copy_n(dst + c * n + padBefore, src + c * R, R);
+                keel::copy_n(src + c * R, R, dst + c * n + padBefore);
         }
         return out;
     } else {
@@ -943,7 +943,7 @@ Value paddata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side
         for (keel::usize i = 0; i < outR * n; ++i) dst[i] = fillValue;
         if (R > 0 && C > 0) {
             const keel::f64 *src = v.doubleData();
-            keel::copy_n(dst + padBefore * outR, src, R * C);
+            keel::copy_n(src, R * C, dst + padBefore * outR);
         }
         return out;
     }
@@ -1000,7 +1000,7 @@ Value trimdata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef sid
             const keel::f64 *src = v.doubleData();
             keel::f64 *dst = out.doubleDataMut();
             for (keel::usize c = 0; c < C; ++c)
-                keel::copy_n(dst + c * n, src + c * R + keepStart, n);
+                keel::copy_n(src + c * R + keepStart, n, dst + c * n);
         }
         return out;
     } else {
@@ -1008,7 +1008,7 @@ Value trimdata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef sid
         if (R > 0 && n > 0) {
             const keel::f64 *src = v.doubleData();
             keel::f64 *dst = out.doubleDataMut();
-            keel::copy_n(dst, src + keepStart * R, R * n);
+            keel::copy_n(src + keepStart * R, R * n, dst);
         }
         return out;
     }

@@ -64,8 +64,14 @@ Value applyScalarFnSym(const Value &A, keel::f64 (*f)(keel::f64),
     }
 
     auto out = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans,
-               n, n, n, 1.0, VfD.data(), n, Vdata, n, 0.0, out.doubleDataMut(), n);
+    (void)keel::linalg::gemm(
+        keel::MatRef<keel::f64>(VfD.as_ref(), n, n),
+        keel::linalg::MatrixTranspose::NoTrans,
+        keel::MatRef<keel::f64>({Vdata, n * n}, n, n),
+        keel::linalg::MatrixTranspose::Trans,
+        1.0,
+        0.0,
+        keel::MutMatRef<keel::f64>({out.doubleDataMut(), n * n}, n, n));
     return detail::narrowDoubleToSingleIf(out, wantSingle, mr);
 }
 
@@ -89,14 +95,20 @@ Value expm(const Value &A, keel::Allocator *mr)
 
     if (Aw.isComplex()) {
         auto out = Value::complexMatrix(n, n, mr);
-        if (!keel::linalg::expm(Aw.complexData(), n, out.complexDataMut(), mr))
+        if (!keel::linalg::expm(
+                keel::MatRef<keel::c64>({Aw.complexData(), n * n}, n, n),
+                keel::MutMatRef<keel::c64>({out.complexDataMut(), n * n}, n, n),
+                mr).is_ok())
             throw Error("expm: Padé denominator is singular",
                         0, 0, "expm", "", "numkit:expm:singular");
         return detail::narrow_if_real(out, mr);
     }
 
     auto out = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    if (!keel::linalg::expm(Aw.doubleData(), n, out.doubleDataMut(), mr))
+    if (!keel::linalg::expm(
+            keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+            keel::MutMatRef<keel::f64>({out.doubleDataMut(), n * n}, n, n),
+            mr).is_ok())
         throw Error("expm: Padé denominator is singular",
                     0, 0, "expm", "", "numkit:expm:singular");
     return detail::narrowDoubleToSingleIf(out, wantSingle, mr);
@@ -164,7 +176,10 @@ Value sqrtm(const Value &A, keel::Allocator *mr)
     copyValueToComplex(Aw, n * n, Ac.data());
 
     auto out = Value::complexMatrix(n, n, mr);
-    if (!keel::linalg::sqrtm(Ac.data(), n, out.complexDataMut(), mr))
+    if (!keel::linalg::sqrtm(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            keel::MutMatRef<keel::c64>({out.complexDataMut(), n * n}, n, n),
+            mr).is_ok())
         throw Error("sqrtm: Schur iteration failed to converge", 0, 0, "sqrtm", "", "numkit:sqrtm:noConverge");
 
     return detail::narrowDoubleToSingleIf(detail::narrow_if_real(out, mr), wantSingle, mr);
@@ -231,7 +246,12 @@ Value sylvester(const Value &A, const Value &B, const Value &C, keel::Allocator 
     copyValueToComplex(Cw, m * n, Cc.data());
 
     auto out = Value::complexMatrix(m, n, mr);
-    if (!keel::linalg::sylvester(Ac.data(), m, Bc.data(), n, Cc.data(), out.complexDataMut(), mr)) {
+    if (!keel::linalg::sylvester(
+            keel::MatRef<keel::c64>(Ac.as_ref(), m, m),
+            keel::MatRef<keel::c64>(Bc.as_ref(), n, n),
+            keel::MatRef<keel::c64>(Cc.as_ref(), m, n),
+            keel::MutMatRef<keel::c64>({out.complexDataMut(), m * n}, m, n),
+            mr).is_ok()) {
         const keel::f64 qnan = keel::Limits<keel::f64>::quiet_nan();
         if (!A.isComplex() && !B.isComplex() && !C.isComplex()) {
             Value r = Value::matrix(m, n, ValueType::DOUBLE, mr);
@@ -277,7 +297,10 @@ Value logm(const Value &A, keel::Allocator *mr)
     copyValueToComplex(Aw, n * n, Ac.data());
 
     auto out = Value::complexMatrix(n, n, mr);
-    if (!keel::linalg::logm(Ac.data(), n, out.complexDataMut(), mr))
+    if (!keel::linalg::logm(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            keel::MutMatRef<keel::c64>({out.complexDataMut(), n * n}, n, n),
+            mr).is_ok())
         throw Error("logm: Schur iteration failed to converge", 0, 0, "logm", "", "numkit:logm:noConverge");
 
     return detail::narrowDoubleToSingleIf(detail::narrow_if_real(out, mr), wantSingle, mr);
@@ -316,7 +339,12 @@ Value expmv(keel::f64 t, const Value &A, const Value &v, keel::Allocator *mr)
     for (keel::usize i = 0; i < n; ++i) vb[i] = v.elemAsDouble(i);
 
     auto out = Value::matrix(n, 1, ValueType::DOUBLE, mr);
-    if (!keel::linalg::expmv(t, Aw.doubleData(), n, vb.data(), out.doubleDataMut(), mr))
+    if (!keel::linalg::expmv(
+            keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+            vb.as_ref(),
+            t,
+            keel::MutArrayRef<keel::f64>(out.doubleDataMut(), n),
+            mr).is_ok())
         throw Error("expmv: Padé denominator is singular", 0, 0, "expmv", "", "numkit:expmv:singular");
 
     return detail::narrowDoubleToSingleIf(out, wantSingle, mr);
@@ -339,7 +367,11 @@ static Value funm_eval(const Value &A, keel::FunctionRef<keel::c64(keel::c64)> f
     copyValueToComplex(Aw, n * n, Ac.data());
 
     auto out = Value::complexMatrix(n, n, mr);
-    if (!keel::linalg::funm(Ac.data(), n, f, out.complexDataMut(), mr))
+    if (!keel::linalg::funm(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            f,
+            keel::MutMatRef<keel::c64>({out.complexDataMut(), n * n}, n, n),
+            mr).is_ok())
         throw Error("funm: Schur iteration failed to converge", 0, 0, "funm", "", "numkit:funm:noConverge");
 
     return detail::narrowDoubleToSingleIf(detail::narrow_if_real(out, mr), wantSingle, mr);

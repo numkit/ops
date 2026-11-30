@@ -111,7 +111,7 @@ Value legendre(keel::i32 n, const Value &x, keel::Allocator *mr)
     auto r = Value::matrix(rows, L, ValueType::DOUBLE, mr);
     keel::f64 *dst = r.doubleDataMut();
     for (keel::usize k = 0; k < L; ++k) {
-        keel::specfun::legendre(keel::as<keel::i32>(n), x.elemAsDouble(k),
+        (void)keel::specfun::legendre(keel::as<keel::i32>(n), x.elemAsDouble(k),
                        keel::MutArrayRef<keel::f64>(dst + k * rows, rows));
     }
     return r;
@@ -142,9 +142,12 @@ Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
     if (k != 1 && k != 2) {
         throw Error("besselh: k must be 1 or 2", 0, 0, "besselh", "", "numkit:besselh:badK");
     }
+    const keel::specfun::HankelKind hk = (k == 1)
+        ? keel::specfun::HankelKind::First
+        : keel::specfun::HankelKind::Second;
     if (nu.isScalar() && x.isScalar()) {
         return Value::complexScalar(
-            keel::specfun::besselh(nu.toScalar(), keel::as<keel::i32>(k), x.toScalar()), mr);
+            keel::specfun::besselh(nu.toScalar(), x.toScalar(), hk), mr);
     }
     const Value &shape = !nu.isScalar() ? nu : x;
     auto r = createLike(shape, ValueType::COMPLEX, mr);
@@ -153,7 +156,7 @@ Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
     for (keel::usize i = 0; i < N; ++i) {
         const keel::f64 n = nu.isScalar() ? nu.toScalar() : nu.doubleData()[i];
         const keel::f64 xx = x.isScalar() ? x.toScalar() : x.doubleData()[i];
-        dst[i] = keel::specfun::besselh(n, keel::as<keel::i32>(k), xx);
+        dst[i] = keel::specfun::besselh(n, xx, hk);
     }
     return r;
 }
@@ -181,7 +184,15 @@ Value airy(keel::i32 k, const Value &x, keel::Allocator *mr)
         throw Error(keel::format("airy: kind k must be 0..3 (got {})", k),
                     0, 0, "airy", "", "numkit:airy:badK");
     }
-    return unaryDouble(x, [k](keel::f64 v) { return keel::specfun::airy(keel::as<keel::i32>(k), v); }, mr);
+    keel::specfun::AiryKind ak = keel::specfun::AiryKind::Ai;
+    switch (k) {
+        case 0: ak = keel::specfun::AiryKind::Ai; break;
+        case 1: ak = keel::specfun::AiryKind::AiPrime; break;
+        case 2: ak = keel::specfun::AiryKind::Bi; break;
+        case 3: ak = keel::specfun::AiryKind::BiPrime; break;
+        default: break;
+    }
+    return unaryDouble(x, [ak](keel::f64 v) { return keel::specfun::airy(v, ak); }, mr);
 }
 
 Value gammaincinv(const Value &P, const Value &a, keel::Allocator *mr)

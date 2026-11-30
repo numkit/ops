@@ -58,8 +58,13 @@ Value factor(keel::f64 n, keel::Allocator *mr)
     if (!isExactNonnegInt(n, u))
         throw Error("factor: argument must be a non-negative integer scalar",
                      0, 0, "factor", "", "numkit:factor:badArg");
+    if (u == 0)
+        return Value::scalar(0.0, mr);
+    if (u == 1)
+        return Value::scalar(1.0, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::u64> factors = keel::specfun::factor_u64(u, scratch.allocator());
+    auto factorsRes = keel::specfun::factor_u64(u, scratch.allocator());
+    const auto &factors = *factorsRes;
 
     auto out = Value::matrix(1, factors.size(), ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();

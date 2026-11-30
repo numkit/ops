@@ -433,7 +433,7 @@ Value toDoubleMatrix2D(const Value &x, const char *fn, keel::Allocator *mr)
         // touching the input through a shared buffer later.
         auto r = Value::matrix(R, C, ValueType::DOUBLE, mr);
         if (x.numel() > 0)
-            keel::copy_n(r.doubleDataMut(), x.doubleData(), x.numel());
+            keel::copy_n(x.doubleData(), x.numel(), r.doubleDataMut());
         return r;
     }
     auto r = Value::matrix(R, C, ValueType::DOUBLE, mr);
@@ -1134,7 +1134,7 @@ namespace {
     for (keel::i32 i = 0; i < nd; ++i) dims[i] = dd.dim(i);
     auto r = Value::matrixND(dims, nd, ValueType::COMPLEX, mr);
     if (x.numel() > 0)
-        keel::copy_n(r.complexDataMut(), x.complexData(), x.numel());
+        keel::copy_n(x.complexData(), x.numel(), r.complexDataMut());
     return r;
 }
 
@@ -1147,7 +1147,7 @@ Value copyToDouble(const Value &x, keel::Allocator *mr)
     for (keel::i32 i = 0; i < nd; ++i) dims[i] = dd.dim(i);
     auto r = Value::matrixND(dims, nd, ValueType::DOUBLE, mr);
     if (x.type() == ValueType::DOUBLE) {
-        keel::copy_n(r.doubleDataMut(), x.doubleData(), x.numel());
+        keel::copy_n(x.doubleData(), x.numel(), r.doubleDataMut());
     } else {
         keel::f64 *dst = r.doubleDataMut();
         for (keel::usize i = 0; i < x.numel(); ++i)

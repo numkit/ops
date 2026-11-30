@@ -72,9 +72,13 @@ keel::Tuple<Value, Value, Value, Value> ordqz(const Value &AA, const Value &BB,
         sel[i] = select.isLogical() ? select.logicalData()[i] : (select.elemAsDouble(i) != 0.0 ? keel::u8(1) : keel::u8(0));
     }
 
-    keel::linalg::ordqz_complex(AAout.complexDataMut(), BBout.complexDataMut(),
-                        Qout.complexDataMut(), Zout.complexDataMut(),
-                        n, sel.data(), mr);
+    (void)keel::linalg::ordqz_complex(
+        sel.as_ref(),
+        keel::MutMatRef<keel::c64>({AAout.complexDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::c64>({BBout.complexDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::c64>({Qout.complexDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::c64>({Zout.complexDataMut(), n * n}, n, n),
+        mr);
 
     return {detail::narrowDoubleToSingleIf(detail::narrow_if_real(AAout, mr), wantSingle, mr),
             detail::narrowDoubleToSingleIf(detail::narrow_if_real(BBout, mr), wantSingle, mr),

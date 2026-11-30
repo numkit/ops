@@ -80,7 +80,7 @@ FindgroupsResult findgroups(const Value &g, keel::Allocator *mr)
         gd[i] = (groups[i] == 0) ? nan : keel::f64(groups[i]);
     auto ID = Value::matrix(uniqueVals.size(), 1, ValueType::DOUBLE, mr);
     if (!uniqueVals.empty())
-        keel::copy_n(ID.doubleDataMut(), uniqueVals.data(), uniqueVals.size());
+        keel::copy_n(uniqueVals.data(), uniqueVals.size(), ID.doubleDataMut());
     return {keel::move(G), keel::move(ID)};
 }
 

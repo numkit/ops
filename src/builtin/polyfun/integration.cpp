@@ -32,11 +32,26 @@ using namespace detail;   // integration impl-helpers (gradientND/cumtrapz*/trap
 
 namespace detail {
 
+template <typename T>
+constexpr keel::StridedVecRef<T> makeStridedVec(const T *ptr, keel::usize count, keel::usize step) noexcept
+{
+    if (count == 0 || ptr == nullptr) return {};
+    return keel::StridedVecRef<T>(keel::ArrayRef<T>(ptr, (count - 1) * step + 1), count, step);
+}
+
+template <typename T>
+constexpr keel::MutStridedVecRef<T> makeMutStridedVec(T *ptr, keel::usize count, keel::usize step) noexcept
+{
+    if (count == 0 || ptr == nullptr) return {};
+    return keel::MutStridedVecRef<T>(keel::MutArrayRef<T>(ptr, (count - 1) * step + 1), count, step);
+}
+
 // One-pass forward/central/backward difference along a contiguous slice
-// of length n with stride 1 (delegates to keel::quad::gradient_strided).
+// of length n with stride 1 (delegates to keel::quad::gradient_1d).
 void gradient1D(const keel::f64 *src, keel::f64 *dst, keel::usize n, keel::f64 h)
 {
-    keel::quad::gradient_strided(src, dst, n, 1, h);
+    if (n == 0) return;
+    (void)keel::quad::gradient_1d({src, n}, h, {dst, n});
 }
 
 // 2D gradient along dim-2 (columns) for a matrix in column-major layout.
@@ -44,7 +59,8 @@ void gradientAlongCols(const keel::f64 *src, keel::f64 *dst, keel::usize R, keel
 {
     if (C == 0) return;
     for (keel::usize r = 0; r < R; ++r)
-        keel::quad::gradient_strided(src + r, dst + r, C, R, h);
+        (void)keel::quad::gradient_strided(makeStridedVec(src + r, C, R), h,
+                                           makeMutStridedVec(dst + r, C, R));
 }
 
 // 2D gradient along dim-1 (rows) for a matrix in column-major layout.
@@ -52,7 +68,7 @@ void gradientAlongRows(const keel::f64 *src, keel::f64 *dst, keel::usize R, keel
 {
     if (R == 0) return;
     for (keel::usize c = 0; c < C; ++c)
-        keel::quad::gradient_strided(src + c * R, dst + c * R, R, 1, h);
+        (void)keel::quad::gradient_1d({src + c * R, R}, h, {dst + c * R, R});
 }
 
 // Gradient along an arbitrary dimension `dim` (0-based) of an N-D array in
@@ -72,7 +88,8 @@ void gradientAlongDim(const keel::f64 *src, keel::f64 *dst, const Dims &shape,
     for (keel::usize o = 0; o < outer; ++o) {
         for (keel::usize in = 0; in < inner; ++in) {
             const keel::usize base = o * block + in;
-            keel::quad::gradient_strided(src + base, dst + base, L, inner, h);
+            (void)keel::quad::gradient_strided(makeStridedVec(src + base, L, inner), h,
+                                               makeMutStridedVec(dst + base, L, inner));
         }
     }
 }
@@ -81,14 +98,15 @@ void gradientAlongDim(const keel::f64 *src, keel::f64 *dst, const Dims &shape,
 // length n (element stride s, uniform spacing h). Delegates to keel::quad.
 void del2Line(const keel::f64 *src, keel::f64 *dst, keel::usize n, keel::usize s, keel::f64 h)
 {
-    keel::quad::del2_strided(src, dst, n, s, h);
+    if (n == 0) return;
+    (void)keel::quad::del2_strided(makeStridedVec(src, n, s), h, makeMutStridedVec(dst, n, s));
 }
 
 Value toDoubleCopy(const Value &x, keel::Allocator *mr)
 {
     auto r = createLike(x, ValueType::DOUBLE, mr);
     if (x.type() == ValueType::DOUBLE) {
-        keel::copy_n(r.doubleDataMut(), x.doubleData(), x.numel());
+        keel::copy_n(x.doubleData(), x.numel(), r.doubleDataMut());
     } else {
         keel::f64 *dst = r.doubleDataMut();
         for (keel::usize i = 0; i < x.numel(); ++i)
@@ -287,7 +305,12 @@ namespace detail {
 Value cumtrapzVector(const keel::f64 *y, const keel::f64 *x, keel::usize n, const Dims &shape, bool unitSpacing, keel::Allocator *mr)
 {
     auto out = Value::matrix(shape.rows(), shape.cols(), ValueType::DOUBLE, mr);
-    keel::quad::cumtrapz_strided(y, out.doubleDataMut(), n, 1, 1, unitSpacing ? nullptr : x, 1);
+    if (n == 0) return out;
+    if (unitSpacing || x == nullptr) {
+        (void)keel::quad::cumtrapz({y, n}, {out.doubleDataMut(), n});
+    } else {
+        (void)keel::quad::cumtrapz({x, n}, {y, n}, {out.doubleDataMut(), n});
+    }
     return out;
 }
 
@@ -304,7 +327,11 @@ Value cumtrapzMatrixCols(const keel::f64 *src, const keel::f64 *xData, keel::usi
     if (rows == 0 || cols == 0) return out;
     for (keel::usize c = 0; c < cols; ++c) {
         const keel::f64 *xCol = xData ? (xData + c * rows) : nullptr;
-        keel::quad::cumtrapz_strided(src + c * rows, dst + c * rows, rows, 1, 1, xCol, 1);
+        if (xCol) {
+            (void)keel::quad::cumtrapz({xCol, rows}, {src + c * rows, rows}, {dst + c * rows, rows});
+        } else {
+            (void)keel::quad::cumtrapz({src + c * rows, rows}, {dst + c * rows, rows});
+        }
     }
     return out;
 }
@@ -317,7 +344,14 @@ Value cumtrapzMatrixRows(const keel::f64 *src, const keel::f64 *xData, keel::usi
     if (rows == 0 || cols == 0) return out;
     for (keel::usize r = 0; r < rows; ++r) {
         const keel::f64 *xRow = xData ? (xData + r) : nullptr;
-        keel::quad::cumtrapz_strided(src + r, dst + r, cols, rows, rows, xRow, rows);
+        if (xRow) {
+            (void)keel::quad::cumtrapz_strided(makeStridedVec(xRow, cols, rows),
+                                               makeStridedVec(src + r, cols, rows),
+                                               makeMutStridedVec(dst + r, cols, rows));
+        } else {
+            (void)keel::quad::cumtrapz_strided(makeStridedVec(src + r, cols, rows),
+                                               makeMutStridedVec(dst + r, cols, rows));
+        }
     }
     return out;
 }
@@ -327,7 +361,12 @@ Value cumtrapzVectorC(const keel::c64 *y, const keel::f64 *x, keel::usize n, con
                       bool unitSpacing, keel::Allocator *mr)
 {
     auto out = Value::matrix(shape.rows(), shape.cols(), ValueType::COMPLEX, mr);
-    keel::quad::cumtrapz_strided_c64(y, out.complexDataMut(), n, 1, 1, unitSpacing ? nullptr : x, 1);
+    if (n == 0) return out;
+    if (unitSpacing || x == nullptr) {
+        (void)keel::quad::cumtrapz({y, n}, {out.complexDataMut(), n});
+    } else {
+        (void)keel::quad::cumtrapz({x, n}, {y, n}, {out.complexDataMut(), n});
+    }
     return out;
 }
 
@@ -339,7 +378,11 @@ Value cumtrapzMatrixColsC(const keel::c64 *src, const keel::f64 *xData, keel::us
     if (rows == 0 || cols == 0) return out;
     for (keel::usize c = 0; c < cols; ++c) {
         const keel::f64 *xCol = xData ? (xData + c * rows) : nullptr;
-        keel::quad::cumtrapz_strided_c64(src + c * rows, dst + c * rows, rows, 1, 1, xCol, 1);
+        if (xCol) {
+            (void)keel::quad::cumtrapz({xCol, rows}, {src + c * rows, rows}, {dst + c * rows, rows});
+        } else {
+            (void)keel::quad::cumtrapz({src + c * rows, rows}, {dst + c * rows, rows});
+        }
     }
     return out;
 }
@@ -352,7 +395,14 @@ Value cumtrapzMatrixRowsC(const keel::c64 *src, const keel::f64 *xData, keel::us
     if (rows == 0 || cols == 0) return out;
     for (keel::usize r = 0; r < rows; ++r) {
         const keel::f64 *xRow = xData ? (xData + r) : nullptr;
-        keel::quad::cumtrapz_strided_c64(src + r, dst + r, cols, rows, rows, xRow, rows);
+        if (xRow) {
+            (void)keel::quad::cumtrapz_strided(makeStridedVec(xRow, cols, rows),
+                                               makeStridedVec(src + r, cols, rows),
+                                               makeMutStridedVec(dst + r, cols, rows));
+        } else {
+            (void)keel::quad::cumtrapz_strided(makeStridedVec(src + r, cols, rows),
+                                               makeMutStridedVec(dst + r, cols, rows));
+        }
     }
     return out;
 }
@@ -428,7 +478,7 @@ Value cumtrapz(const Value &x, const Value &y, keel::Allocator *mr)
         keel::f64 *dx = xMat.doubleDataMut();
         const keel::f64 *src = xs.doubleData();
         for (keel::usize c = 0; c < cols; ++c)
-            keel::copy_n(dx + c * rows, src, rows);
+            keel::copy_n(src, rows, dx + c * rows);
         return yIsC ? cumtrapzMatrixColsC(yc, dx, rows, cols, mr)
                     : cumtrapzMatrixCols(yd, dx, rows, cols, mr);
     }
@@ -473,9 +523,10 @@ Value integral(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 absTol,
         return detail::evalScalarOrComplex(fn, x, sawComplex, mr);
     };
     const auto res = keel::quad::integral_c64(eval_fn, a, b, absTol, kMaxDepth);
-    if (sawComplex && res.value.imag() != 0.0)
-        return Value::complexScalar(res.value.real(), res.value.imag(), mr);
-    return Value::scalar(res.value.real(), mr);
+    const keel::c64 val = res.value_or(keel::c64(keel::Limits<keel::f64>::quiet_nan(), 0.0));
+    if (sawComplex && val.imag() != 0.0)
+        return Value::complexScalar(val.real(), val.imag(), mr);
+    return Value::scalar(val.real(), mr);
 }
 
 Value integral2(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 c, keel::f64 d,
@@ -496,15 +547,15 @@ Value integral2(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 c, keel::f64 d,
         try {
             Value X = Value::matrix(15, 15, ValueType::DOUBLE, mr);
             Value Y = Value::matrix(15, 15, ValueType::DOUBLE, mr);
-            keel::copy_n(X.doubleDataMut(), xs.data(), 225);
-            keel::copy_n(Y.doubleDataMut(), ys.data(), 225);
+            keel::copy_n(xs.data(), 225, X.doubleDataMut());
+            keel::copy_n(ys.data(), 225, Y.doubleDataMut());
             Value xy[2] = {keel::move(X), keel::move(Y)};
             Value out[1];
             fn(keel::ArrayRef<Value>(xy, 2), keel::MutArrayRef<Value>(out, 1), mr);
             if (out[0].numel() == 225) {
                 if (out[0].type() == ValueType::COMPLEX) {
                     sawComplex = true;
-                    keel::copy_n(out_buf.data(), out[0].complexData(), 225);
+                    keel::copy_n(out[0].complexData(), 225, out_buf.data());
                     return true;
                 }
                 if (out[0].type() == ValueType::DOUBLE) {
@@ -538,9 +589,10 @@ Value integral2(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 c, keel::f64 d,
     };
 
     const auto res = keel::quad::integral2_batch_c64(batch_fn, scalar_fn, a, b, c, d, absTol, kMaxDepth);
-    if (sawComplex && res.value.imag() != 0.0)
-        return Value::complexScalar(res.value.real(), res.value.imag(), mr);
-    return Value::scalar(res.value.real(), mr);
+    const keel::c64 val = res.value_or(keel::c64(keel::Limits<keel::f64>::quiet_nan(), 0.0));
+    if (sawComplex && val.imag() != 0.0)
+        return Value::complexScalar(val.real(), val.imag(), mr);
+    return Value::scalar(val.real(), mr);
 }
 
 Value integral3(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 c, keel::f64 d,
@@ -584,28 +636,42 @@ Value trapzImpl(const Value &y, keel::i32 dim, const keel::f64 *xData,
         if (dim != 2) {
             Value out = Value::matrix(1, C, ValueType::COMPLEX, mr);
             keel::c64 *o = out.complexDataMut();
-            for (keel::usize c = 0; c < C; ++c)
-                o[c] = keel::quad::trapz_strided_c64(yc + c * R, R, 1, xData, 1);
+            for (keel::usize c = 0; c < C; ++c) {
+                o[c] = xData
+                    ? keel::quad::trapz({xData, R}, {yc + c * R, R}).value_or(keel::c64{})
+                    : keel::quad::trapz({yc + c * R, R});
+            }
             return out;
         }
         Value out = Value::matrix(R, 1, ValueType::COMPLEX, mr);
         keel::c64 *o = out.complexDataMut();
-        for (keel::usize r = 0; r < R; ++r)
-            o[r] = keel::quad::trapz_strided_c64(yc + r, C, R, xData, 1);
+        for (keel::usize r = 0; r < R; ++r) {
+            o[r] = xData
+                ? keel::quad::trapz_strided(makeStridedVec(xData, C, 1),
+                                            makeStridedVec(yc + r, C, R)).value_or(keel::c64{})
+                : keel::quad::trapz_strided(makeStridedVec(yc + r, C, R));
+        }
         return out;
     }
     const keel::f64 *yd = y.doubleData();
     if (dim != 2) {  // dim 1 (default for column reduction)
         Value out = Value::matrix(1, C, ValueType::DOUBLE, mr);
         keel::f64 *o = out.doubleDataMut();
-        for (keel::usize c = 0; c < C; ++c)
-            o[c] = keel::quad::trapz_strided(yd + c * R, R, 1, xData, 1);
+        for (keel::usize c = 0; c < C; ++c) {
+            o[c] = xData
+                ? keel::quad::trapz({xData, R}, {yd + c * R, R}).value_or(0.0)
+                : keel::quad::trapz({yd + c * R, R});
+        }
         return out;
     }
     Value out = Value::matrix(R, 1, ValueType::DOUBLE, mr);
     keel::f64 *o = out.doubleDataMut();
-    for (keel::usize r = 0; r < R; ++r)
-        o[r] = keel::quad::trapz_strided(yd + r, C, R, xData, 1);
+    for (keel::usize r = 0; r < R; ++r) {
+        o[r] = xData
+            ? keel::quad::trapz_strided(makeStridedVec(xData, C, 1),
+                                        makeStridedVec(yd + r, C, R)).value_or(0.0)
+            : keel::quad::trapz_strided(makeStridedVec(yd + r, C, R));
+    }
     return out;
 }
 

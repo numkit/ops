@@ -255,7 +255,7 @@ Value makeColumn(const keel::f64 *vals, keel::usize n, keel::Allocator *mr)
     if (n == 0)
         return Value::matrix(0, 0, ValueType::DOUBLE, mr);
     auto M = Value::matrix(n, 1, ValueType::DOUBLE, mr);
-    keel::copy_n(M.doubleDataMut(), vals, n);
+    keel::copy_n(vals, n, M.doubleDataMut());
     return M;
 }
 

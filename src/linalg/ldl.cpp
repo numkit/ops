@@ -61,7 +61,11 @@ ldl(const Value &A, bool upper_form, bool p_as_vector, keel::Allocator *mr)
 
         keel::Array<keel::c64> L_buf(n * n, scratch.allocator());
         keel::Array<keel::f64> D_buf(n, scratch.allocator());
-        if (keel::linalg::ldl_factor(ad, n, L_buf.data(), D_buf.data(), mr) != 0)
+        if (!keel::linalg::ldl_factor(
+                keel::MatRef<keel::c64>({ad, n * n}, n, n),
+                keel::MutMatRef<keel::c64>({L_buf.data(), n * n}, n, n),
+                keel::MutArrayRef<keel::f64>(D_buf.data(), n),
+                mr).is_ok())
             throw Error("ldl: zero pivot encountered (matrix needs "
                         "Bunch-Kaufman pivoting; not supported in v1)",
                         0, 0, "ldl", "", "numkit:ldl:NeedsBKPivoting");
@@ -98,7 +102,11 @@ ldl(const Value &A, bool upper_form, bool p_as_vector, keel::Allocator *mr)
 
     keel::Array<keel::f64> L_buf(n * n, scratch.allocator());
     keel::Array<keel::f64> D_buf(n, scratch.allocator());
-    if (keel::linalg::ldl_factor(Aw.doubleData(), n, L_buf.data(), D_buf.data(), mr) != 0)
+    if (!keel::linalg::ldl_factor(
+            keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+            keel::MutMatRef<keel::f64>({L_buf.data(), n * n}, n, n),
+            keel::MutArrayRef<keel::f64>(D_buf.data(), n),
+            mr).is_ok())
         throw Error("ldl: zero pivot encountered (matrix needs "
                     "Bunch-Kaufman pivoting; not supported in v1)",
                     0, 0, "ldl", "", "numkit:ldl:NeedsBKPivoting");

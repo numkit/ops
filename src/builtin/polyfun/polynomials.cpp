@@ -36,12 +36,20 @@ Value roots(const Value &p, keel::Allocator *mr)
     const keel::usize n = p.numel();
     keel::Array<keel::c64> rs(scratch.allocator());
     if (p.type() == ValueType::COMPLEX) {
-        rs = keel::poly::roots(keel::ArrayRef<keel::c64>(p.complexData(), n), scratch.allocator());
+        auto rsRes = keel::poly::roots(keel::ArrayRef<keel::c64>(p.complexData(), n), scratch.allocator());
+        if (!rsRes.is_ok())
+            throw Error("roots: input must not contain NaN or Inf",
+                        0, 0, "roots", "", "numkit:roots:nonFinite");
+        rs = keel::move(*rsRes);
     } else {
         auto coeffs = keel::Array<keel::f64>(n, scratch.allocator());
         for (keel::usize i = 0; i < n; ++i)
             coeffs[i] = p.elemAsDouble(i);
-        rs = keel::poly::roots(keel::ArrayRef<keel::f64>(coeffs.data(), coeffs.size()), scratch.allocator());
+        auto rsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(coeffs.data(), coeffs.size()), scratch.allocator());
+        if (!rsRes.is_ok())
+            throw Error("roots: input must not contain NaN or Inf",
+                        0, 0, "roots", "", "numkit:roots:nonFinite");
+        rs = keel::move(*rsRes);
     }
     const keel::usize k = rs.size();
 
@@ -83,8 +91,11 @@ polyder(const Value &b, const Value &a, keel::Allocator *mr)
     auto res = keel::poly::deriv_ratio(keel::ArrayRef<keel::f64>(bv.data(), bv.size()),
                                        keel::ArrayRef<keel::f64>(av.data(), av.size()),
                                        scratch.allocator());
-    return keel::make_tuple(rowFromVec(res.num.data(), res.num.size(), mr),
-                           rowFromVec(res.den.data(), res.den.size(), mr));
+    if (!res.is_ok())
+        throw Error("polyder: denominator polynomial must be non-zero",
+                     0, 0, "polyder", "", "numkit:polyder:zeroDenom");
+    return keel::make_tuple(rowFromVec(res->num.data(), res->num.size(), mr),
+                           rowFromVec(res->den.data(), res->den.size(), mr));
 }
 
 Value polyint(const Value &p, keel::f64 k, keel::Allocator *mr)
@@ -109,17 +120,23 @@ tf2zp(const Value &b, const Value &a, keel::Allocator *mr)
     while (bnz < bv.size() && bv[bnz] == 0.0) ++bnz;
     if (bv.empty() || bnz == bv.size()) {
         auto z = Value::matrix(0, 1, ValueType::DOUBLE, mr);
-        auto pRoots = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
-        auto p = realColIfFlat(pRoots.data(), pRoots.size(), mr);
+        auto pRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
+        if (!pRootsRes.is_ok())
+            throw Error("tf2zp: denominator must not contain NaN or Inf",
+                        0, 0, "tf2zp", "", "numkit:tf2zp:nonFinite");
+        auto p = realColIfFlat(pRootsRes->data(), pRootsRes->size(), mr);
         auto k = Value::scalar(0.0, mr);
         return keel::make_tuple(keel::move(z), keel::move(p), keel::move(k));
     }
-    auto zRoots = keel::poly::roots(keel::ArrayRef<keel::f64>(bv.data(), bv.size()), scratch.allocator());
-    auto pRoots = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
+    auto zRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(bv.data(), bv.size()), scratch.allocator());
+    auto pRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
+    if (!zRootsRes.is_ok() || !pRootsRes.is_ok())
+        throw Error("tf2zp: inputs must not contain NaN or Inf",
+                    0, 0, "tf2zp", "", "numkit:tf2zp:nonFinite");
     const keel::f64 k = bv[bnz] / av[0];
 
-    return keel::make_tuple(realColIfFlat(zRoots.data(), zRoots.size(), mr),
-                           realColIfFlat(pRoots.data(), pRoots.size(), mr),
+    return keel::make_tuple(realColIfFlat(zRootsRes->data(), zRootsRes->size(), mr),
+                           realColIfFlat(pRootsRes->data(), pRootsRes->size(), mr),
                            Value::scalar(k, mr));
 }
 
@@ -187,6 +204,11 @@ Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
         keel::fill(z.doubleDataMut(), z.doubleDataMut() + n * n, 0.0);
         return z;
     }
+    if (n == 0) {
+        if (p.isComplex() || A.isComplex())
+            return Value::complexMatrix(0, 0, mr);
+        return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
+    }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     const bool pCx = p.isComplex(), aCx = A.isComplex();
@@ -197,9 +219,12 @@ Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
     for (keel::usize i = 0; i < n * n; ++i)
         aBuf[i] = aCx ? A.complexElem(i) : keel::c64(A.elemAsDouble(i), 0.0);
 
-    auto result = keel::poly::polyvalm(keel::ArrayRef<keel::c64>(pBuf.data(), k),
-                                       keel::ArrayRef<keel::c64>(aBuf.data(), n * n),
-                                       n, scratch.allocator());
+    auto res = keel::poly::polyvalm(keel::ArrayRef<keel::c64>(pBuf.data(), k),
+                                    keel::MatRef<keel::c64>(aBuf.as_ref(), n, n),
+                                    scratch.allocator());
+    if (!res.is_ok())
+        throw Error("polyvalm: evaluation failed", 0, 0, "polyvalm", "", "numkit:polyvalm:failed");
+    const auto &result = *res;
 
     bool anyImag = false;
     for (const keel::c64 &c : result)
@@ -265,8 +290,10 @@ PolyDiv polydiv(const Value &b, const Value &a, keel::Allocator *mr)
     auto res = keel::poly::div(keel::ArrayRef<keel::f64>(b.doubleData(), nb),
                                keel::ArrayRef<keel::f64>(a.doubleData(), na),
                                scratch.allocator());
-    return { rowFromVec(res.q.data(), res.q.size(), mr),
-             rowFromVec(res.r.data(), res.r.size(), mr) };
+    if (!res.is_ok())
+        throw Error("polydiv: divisor is zero", 0, 0, "polydiv", "", "numkit:polydiv:zeroDivisor");
+    return { rowFromVec(res->q.data(), res->q.size(), mr),
+             rowFromVec(res->r.data(), res->r.size(), mr) };
 }
 
 // ── padecoef ─────────────────────────────────────────────────────────
@@ -279,8 +306,10 @@ PadeCoef padecoef(keel::f64 T, keel::i32 N, keel::Allocator *mr)
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto res = keel::poly::pade_delay(T, keel::as<keel::i32>(N), scratch.allocator());
-    return { rowFromVec(res.num.data(), res.num.size(), mr),
-             rowFromVec(res.den.data(), res.den.size(), mr) };
+    if (!res.is_ok())
+        throw Error("padecoef: invalid parameters", 0, 0, "padecoef", "", "numkit:padecoef:failed");
+    return { rowFromVec(res->num.data(), res->num.size(), mr),
+             rowFromVec(res->den.data(), res->den.size(), mr) };
 }
 
 // ── residue / residuez — partial fraction expansion ──────────────────
@@ -306,7 +335,7 @@ Value packDirectTerm(keel::ArrayRef<keel::f64> k, keel::Allocator *mr)
     if (k.empty() || (k.size() == 1 && k[0] == 0.0))
         return Value::matrix(0, 0, ValueType::DOUBLE, mr);
     auto out = Value::matrix(1, k.size(), ValueType::DOUBLE, mr);
-    keel::copy_n(out.doubleDataMut(), k.data(), k.size());
+    keel::copy_n(k.data(), k.size(), out.doubleDataMut());
     return out;
 }
 
@@ -322,17 +351,20 @@ ResidueResult residue(const Value &b, const Value &a, keel::Allocator *mr)
     auto res = keel::poly::residue(keel::ArrayRef<keel::f64>(B.data(), B.size()),
                                    keel::ArrayRef<keel::f64>(A.data(), A.size()),
                                    salloc);
-    if (res.status == keel::poly::Status::ZeroDivisor)
-        throw Error("residue: denominator must be non-zero",
-                     0, 0, fn, "", "numkit:residue:zeroDenom");
-    if (res.status == keel::poly::Status::DegeneratePole)
+    if (!res.is_ok()) {
+        if (res.error().code == keel::ErrorCode::Singular ||
+            res.error().code == keel::ErrorCode::InvalidArgument) {
+            throw Error("residue: denominator must be non-zero",
+                        0, 0, fn, "", "numkit:residue:zeroDenom");
+        }
         throw Error("residue: derivative vanishes at a pole — "
                     "likely repeated pole undetected by tolerance",
-                     0, 0, fn, "", "numkit:residue:denomZero");
+                    0, 0, fn, "", "numkit:residue:denomZero");
+    }
     return {
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res.r.data(), res.r.size()), mr),
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res.p.data(), res.p.size()), mr),
-        packDirectTerm(keel::ArrayRef<keel::f64>(res.k.data(), res.k.size()), mr),
+        packComplexOrReal(keel::ArrayRef<keel::c64>(res->r.data(), res->r.size()), mr),
+        packComplexOrReal(keel::ArrayRef<keel::c64>(res->p.data(), res->p.size()), mr),
+        packDirectTerm(keel::ArrayRef<keel::f64>(res->k.data(), res->k.size()), mr),
     };
 }
 
@@ -346,16 +378,19 @@ ResidueResult residuez(const Value &b, const Value &a, keel::Allocator *mr)
     auto res = keel::poly::residuez(keel::ArrayRef<keel::f64>(B.data(), B.size()),
                                     keel::ArrayRef<keel::f64>(A.data(), A.size()),
                                     salloc);
-    if (res.status == keel::poly::Status::ZeroDivisor)
-        throw Error("residuez: denominator a[0] must be non-zero",
-                     0, 0, fn, "", "numkit:residuez:zeroDenom");
-    if (res.status == keel::poly::Status::DegeneratePole)
+    if (!res.is_ok()) {
+        if (res.error().code == keel::ErrorCode::Singular ||
+            res.error().code == keel::ErrorCode::InvalidArgument) {
+            throw Error("residuez: denominator a[0] must be non-zero",
+                        0, 0, fn, "", "numkit:residuez:zeroDenom");
+        }
         throw Error("residuez: cover-up denominator vanishes",
-                     0, 0, fn, "", "numkit:residuez:denomZero");
+                    0, 0, fn, "", "numkit:residuez:denomZero");
+    }
     return {
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res.r.data(), res.r.size()), mr),
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res.p.data(), res.p.size()), mr),
-        packDirectTerm(keel::ArrayRef<keel::f64>(res.k.data(), res.k.size()), mr),
+        packComplexOrReal(keel::ArrayRef<keel::c64>(res->r.data(), res->r.size()), mr),
+        packComplexOrReal(keel::ArrayRef<keel::c64>(res->p.data(), res->p.size()), mr),
+        packDirectTerm(keel::ArrayRef<keel::f64>(res->k.data(), res->k.size()), mr),
     };
 }
 
@@ -372,15 +407,18 @@ Value polyfit(const Value &x, const Value &y, keel::i32 deg, keel::Allocator *mr
     auto res = keel::poly::polyfit(keel::ArrayRef<keel::f64>(x.doubleData(), m),
                                    keel::ArrayRef<keel::f64>(y.doubleData(), y.numel()),
                                    keel::as<keel::i32>(deg), scratch.allocator());
-    return rowFromVec(res.coeffs.data(), res.coeffs.size(), mr);
+    if (!res.is_ok())
+        throw Error("polyfit: polynomial fit failed",
+                    0, 0, "polyfit", "", "numkit:polyfit:failed");
+    return rowFromVec(res->data(), res->size(), mr);
 }
 
 Value polyval(const Value &p, const Value &x, keel::Allocator *mr)
 {
     auto r = createLike(x, ValueType::DOUBLE, mr);
-    keel::poly::polyval_batch(keel::ArrayRef<keel::f64>(p.doubleData(), p.numel()),
-                              keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
-                              keel::MutArrayRef<keel::f64>(r.doubleDataMut(), x.numel()));
+    (void)keel::poly::polyval_batch(keel::ArrayRef<keel::f64>(p.doubleData(), p.numel()),
+                                    keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
+                                    keel::MutArrayRef<keel::f64>(r.doubleDataMut(), x.numel()));
     return r;
 }
 

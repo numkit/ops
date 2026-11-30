@@ -24,7 +24,7 @@ keel::Array<keel::f64> applyFilterDf2t(const keel::f64 *bn, keel::usize nb, cons
     const keel::usize zfLen = (zfOut && nfilt > 1) ? (nfilt - 1) : 0;
     const keel::ArrayRef<keel::f64> ziRef = zi ? keel::ArrayRef<keel::f64>(zi, ziLen) : keel::ArrayRef<keel::f64>{};
     const keel::MutArrayRef<keel::f64> zfRef = zfOut ? keel::MutArrayRef<keel::f64>(zfOut, zfLen) : keel::MutArrayRef<keel::f64>{};
-    (void)keel::signal::filter_df2t({bn, nb}, {an, na}, {input, len}, out, ziRef, zfRef, mr);
+    (void)keel::signal::filter_df2t({bn, nb}, {an, na}, {input, len}, ziRef, out, zfRef, mr);
     return out;
 }
 
@@ -38,7 +38,7 @@ keel::Array<keel::c64> applyFilterDf2tComplex(const keel::c64 *bn, keel::usize n
     const keel::usize zfLen = (zfOut && nfilt > 1) ? (nfilt - 1) : 0;
     const keel::ArrayRef<keel::c64> ziRef = zi ? keel::ArrayRef<keel::c64>(zi, ziLen) : keel::ArrayRef<keel::c64>{};
     const keel::MutArrayRef<keel::c64> zfRef = zfOut ? keel::MutArrayRef<keel::c64>(zfOut, zfLen) : keel::MutArrayRef<keel::c64>{};
-    (void)keel::signal::filter_df2t_c64({bn, nb}, {an, na}, {input, len}, out, ziRef, zfRef, mr);
+    (void)keel::signal::filter_df2t({bn, nb}, {an, na}, {input, len}, ziRef, out, zfRef, mr);
     return out;
 }
 
@@ -52,7 +52,8 @@ void biquadDf2tWithState(keel::f64 b0, keel::f64 b1, keel::f64 b2, keel::f64 a1,
                          const keel::f64 *x, keel::f64 *y, keel::usize n,
                          keel::f64 s1_init, keel::f64 s2_init)
 {
-    (void)keel::signal::biquad_df2t_state(b0, b1, b2, a1, a2, {x, n}, {y, n}, s1_init, s2_init);
+    (void)keel::signal::biquad_df2t_state(
+        b0, b1, b2, a1, a2, {x, n}, keel::signal::BiquadState{s1_init, s2_init}, {y, n});
 }
 
 } // namespace numkit::ops

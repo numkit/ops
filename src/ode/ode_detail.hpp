@@ -83,9 +83,10 @@ inline OdeOpts read_opts(const Value &opts, keel::i32 refine_default)
     return o;
 }
 
-using KeelOdeSolverFn = keel::ode::Solution (*)(keel::ode::RhsFn, keel::ArrayRef<keel::f64>,
-                                                keel::ArrayRef<keel::f64>, const keel::ode::Options &,
-                                                keel::Allocator *);
+using KeelOdeSolverFn = keel::Result<keel::ode::Solution> (*)(
+    keel::ode::RhsFn, keel::ArrayRef<keel::f64>,
+    keel::ArrayRef<keel::f64>, const keel::ode::Options &,
+    keel::Allocator *);
 
 inline keel::Tuple<Value, Value>
 runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_default,
@@ -93,14 +94,36 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
            const Value &opts, keel::Allocator *mr)
 {
     const keel::usize nspan = tspan.numel();
+    if (nspan < 2)
+        throw Error(keel::format("{}: tspan must have at least 2 elements", solver),
+                    0, 0, solver, "", keel::format("numkit:{}:tspanShort", solver));
+
     keel::Array<keel::f64> ts(nspan, mr);
-    for (keel::usize i = 0; i < nspan; ++i) ts[i] = tspan.elemAsDouble(i);
+    for (keel::usize i = 0; i < nspan; ++i) {
+        ts[i] = tspan.elemAsDouble(i);
+        if (!keel::is_finite(ts[i]))
+            throw Error(keel::format("{}: tspan elements must be finite", solver),
+                        0, 0, solver, "", keel::format("numkit:{}:tspanShort", solver));
+    }
+    if (ts[nspan - 1] == ts[0])
+        throw Error(keel::format("{}: tspan(end) must differ from tspan(1)", solver),
+                    0, 0, solver, "", keel::format("numkit:{}:tspanDegenerate", solver));
+    const keel::f64 dir = (ts[nspan - 1] > ts[0]) ? 1.0 : -1.0;
+    for (keel::usize i = 1; i < nspan; ++i) {
+        if (!(dir * (ts[i] - ts[i - 1]) > 0.0))
+            throw Error(keel::format("{}: tspan must be strictly monotonic", solver),
+                        0, 0, solver, "", keel::format("numkit:{}:tspanMono", solver));
+    }
 
     const keel::usize d = y0.numel();
     keel::Array<keel::f64> y_init(d, mr);
     for (keel::usize i = 0; i < d; ++i) y_init[i] = y0.elemAsDouble(i);
 
     OdeOpts O = read_opts(opts, refine_default);
+    if (!O.abs_tol.empty() && O.abs_tol.size() != 1 && O.abs_tol.size() != d)
+        throw Error(keel::format("{}: AbsTol must be scalar or match length(y0)", solver),
+                    0, 0, solver, "", keel::format("numkit:{}:absTolSize", solver));
+
     keel::ode::Options kopts;
     kopts.rel_tol = O.rel_tol;
     kopts.abs_tol = keel::ArrayRef<keel::f64>(O.abs_tol.data(), O.abs_tol.size());
@@ -115,7 +138,7 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
         const keel::usize dim = y.size();
         Value tv = Value::scalar(t, mr);
         Value yv = Value::matrix(dim, 1, ValueType::DOUBLE, mr);
-        if (dim > 0) keel::copy_n(yv.doubleDataMut(), y.data(), dim);
+        if (dim > 0) keel::copy_n(y.data(), dim, yv.doubleDataMut());
         keel::StaticArray<Value, 2> args_buf{tv, yv};
         Value out_buf;
         rhs(keel::ArrayRef<Value>(args_buf.data(), 2), keel::MutArrayRef<Value>(&out_buf, 1), mr);
@@ -127,49 +150,33 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
         return true;
     };
 
-    keel::ode::Solution sol = solver_fn(
+    auto solRes = solver_fn(
         rhs_bridge,
         keel::ArrayRef<keel::f64>(ts.data(), ts.size()),
         keel::ArrayRef<keel::f64>(y_init.data(), y_init.size()),
         kopts, mr);
 
-    switch (sol.status) {
-    case keel::ode::Status::Ok:
-        break;
-    case keel::ode::Status::InvalidTspan:
-        throw Error(keel::format("{}: tspan must have at least 2 elements", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:tspanShort", solver));
-    case keel::ode::Status::DegenerateTspan:
-        throw Error(keel::format("{}: tspan(end) must differ from tspan(1)", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:tspanDegenerate", solver));
-    case keel::ode::Status::NonMonotonicTspan:
-        throw Error(keel::format("{}: tspan must be strictly monotonic", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:tspanMono", solver));
-    case keel::ode::Status::InvalidAbsTol:
-        throw Error(keel::format("{}: AbsTol must be scalar or match length(y0)", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:absTolSize", solver));
-    case keel::ode::Status::TooManyFailures:
-        throw Error(keel::format("{}: 10 consecutive step rejections; "
-                                 "tolerances may be too tight or RHS too stiff", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:tooManyFailures", solver));
-    case keel::ode::Status::StepUnderflow:
-        throw Error(keel::format("{}: step size underflow", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:stepUnderflow", solver));
-    case keel::ode::Status::TooManySteps:
-        throw Error(keel::format("{}: exceeded {} integration steps", solver, kopts.max_steps),
-                    0, 0, solver, "", keel::format("numkit:{}:tooManySteps", solver));
-    case keel::ode::Status::EmptyState:
-    case keel::ode::Status::InvalidRhs:
-    case keel::ode::Status::RhsError:
-        throw Error(keel::format("{}: integration failed", solver),
-                    0, 0, solver, "", keel::format("numkit:{}:failed", solver));
+    if (!solRes.is_ok()) {
+        switch (solRes.error().code) {
+        case keel::ErrorCode::OutOfRange:
+            throw Error(keel::format("{}: exceeded {} integration steps", solver, kopts.max_steps),
+                        0, 0, solver, "", keel::format("numkit:{}:tooManySteps", solver));
+        case keel::ErrorCode::NotConverged:
+            throw Error(keel::format("{}: integration failed to meet tolerances (step size underflow or stiff RHS)",
+                                     solver),
+                        0, 0, solver, "", keel::format("numkit:{}:tooManyFailures", solver));
+        default:
+            throw Error(keel::format("{}: integration failed", solver),
+                        0, 0, solver, "", keel::format("numkit:{}:failed", solver));
+        }
     }
 
+    const keel::ode::Solution &sol = *solRes;
     const keel::usize m = sol.num_points();
     Value t_val = Value::matrix(m, 1, ValueType::DOUBLE, mr);
-    if (m > 0) keel::copy_n(t_val.doubleDataMut(), sol.t.data(), m);
+    if (m > 0) keel::copy_n(sol.t.data(), m, t_val.doubleDataMut());
     Value y_val = Value::matrix(m, d, ValueType::DOUBLE, mr);
-    if (m * d > 0) keel::copy_n(y_val.doubleDataMut(), sol.y_colmajor.data(), m * d);
+    if (m * d > 0) keel::copy_n(sol.y_colmajor.data(), m * d, y_val.doubleDataMut());
     return {keel::move(t_val), keel::move(y_val)};
 }
 

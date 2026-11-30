@@ -61,9 +61,14 @@ keel::Tuple<Value, Value, Value, Value> qz(const Value &A, const Value &B,
     auto Q_out  = Value::complexMatrix(n, n, mr);
     auto Z_out  = Value::complexMatrix(n, n, mr);
 
-    if (!keel::linalg::qz_factor(Ac.data(), Bc.data(), n,
-                         AA_out.complexDataMut(), BB_out.complexDataMut(),
-                         Q_out.complexDataMut(), Z_out.complexDataMut())) {
+    if (!keel::linalg::qz_complex(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            keel::MatRef<keel::c64>(Bc.as_ref(), n, n),
+            keel::MutMatRef<keel::c64>({AA_out.complexDataMut(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({BB_out.complexDataMut(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Q_out.complexDataMut(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Z_out.complexDataMut(), n * n}, n, n),
+            mr).is_ok()) {
         throw Error("qz: QZ iteration failed to converge", 0, 0, "qz", "", "numkit:qz:noConverge");
     }
 

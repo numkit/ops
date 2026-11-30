@@ -251,7 +251,11 @@ eig_general_VD(const Value &A, keel::Allocator *mr)
 
     keel::Array<keel::c64> Uc(n * n, scratch.allocator());
     keel::Array<keel::c64> Tc(n * n, scratch.allocator());
-    if (!keel::linalg::schur_complex(Ac.data(), n, Uc.data(), Tc.data(), mr)) {
+    if (!keel::linalg::schur_complex(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            keel::MutMatRef<keel::c64>({Uc.data(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Tc.data(), n * n}, n, n),
+            mr).is_ok()) {
         throw Error("eig: QR iteration failed to converge",
                     0, 0, "eig", "", "numkit:eig:qrNoConverge");
     }
@@ -285,7 +289,13 @@ eig_general_VD(const Value &A, keel::Allocator *mr)
     keel::fill(Dd, Dd + n * n, keel::c64(0.0, 0.0));
 
     keel::Array<keel::c64> evals(n, scratch.allocator());
-    keel::linalg::schur_eigenvectors(Uc.data(), Tc.data(), n, Vd, evals.data(), mr);
+    (void)keel::linalg::schur_eigenvectors_complex(
+        keel::MatRef<keel::c64>(Uc.as_ref(), n, n),
+        keel::MatRef<keel::c64>(Tc.as_ref(), n, n),
+        keel::MutArrayRef<keel::c64>(evals.data(), n),
+        keel::MutMatRef<keel::c64>{},
+        keel::MutMatRef<keel::c64>({Vd, n * n}, n, n),
+        mr);
     for (keel::usize k = 0; k < n; ++k) Dd[k + k * n] = evals[k];
 
     if (!Aw.isComplex()) {
@@ -370,7 +380,11 @@ eig_symmetric(const Value &A, keel::Allocator *mr)
 
     auto Vout = Value::matrix(n, n, ValueType::DOUBLE, mr);
     auto Dout = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    keel::linalg::eig_sym(Aw.doubleData(), n, Vout.doubleDataMut(), evals.data(), mr);
+    (void)keel::linalg::eig_sym(
+        keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+        keel::MutMatRef<keel::f64>({Vout.doubleDataMut(), n * n}, n, n),
+        keel::MutArrayRef<keel::f64>(evals.data(), n),
+        mr);
 
     keel::f64 *D = Dout.doubleDataMut();
     keel::fill(D, D + n * n, 0.0);
@@ -426,8 +440,12 @@ eig_generalized_VD(const Value &A, const Value &B, keel::Allocator *mr)
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         keel::Array<keel::f64> evals(n, scratch.allocator());
         auto V = Value::matrix(n, n, ValueType::DOUBLE, mr);
-        if (keel::linalg::eig_sym_generalized(Aw.doubleData(), Bw.doubleData(), n,
-                                      V.doubleDataMut(), evals.data(), mr)) {
+        if (keel::linalg::eig_sym_generalized(
+                keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+                keel::MatRef<keel::f64>({Bw.doubleData(), n * n}, n, n),
+                keel::MutMatRef<keel::f64>({V.doubleDataMut(), n * n}, n, n),
+                keel::MutArrayRef<keel::f64>(evals.data(), n),
+                mr).is_ok()) {
             auto D = Value::matrix(n, n, ValueType::DOUBLE, mr);
             keel::f64 *dd = D.doubleDataMut();
             keel::fill(dd, dd + n * n, 0.0);
@@ -456,7 +474,14 @@ eig_generalized_VD(const Value &A, const Value &B, keel::Allocator *mr)
     keel::Array<keel::c64> BBc(n * n, scratch.allocator());
     keel::Array<keel::c64> Qc(n * n, scratch.allocator());
     keel::Array<keel::c64> Zc(n * n, scratch.allocator());
-    if (!keel::linalg::qz_factor(Ac.data(), Bc.data(), n, AAc.data(), BBc.data(), Qc.data(), Zc.data())) {
+    if (!keel::linalg::qz_complex(
+            keel::MatRef<keel::c64>(Ac.as_ref(), n, n),
+            keel::MatRef<keel::c64>(Bc.as_ref(), n, n),
+            keel::MutMatRef<keel::c64>({AAc.data(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({BBc.data(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Qc.data(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Zc.data(), n * n}, n, n),
+            mr).is_ok()) {
         throw Error("qz: QZ iteration failed to converge", 0, 0, "qz", "", "numkit:qz:noConverge");
     }
 
@@ -467,7 +492,13 @@ eig_generalized_VD(const Value &A, const Value &B, keel::Allocator *mr)
     keel::fill(Dd, Dd + n * n, keel::c64(0.0, 0.0));
 
     keel::Array<keel::c64> evals(n, scratch.allocator());
-    keel::linalg::qz_eigenvectors(AAc.data(), BBc.data(), Zc.data(), n, Vd, evals.data(), mr);
+    (void)keel::linalg::qz_complex_eigenvectors(
+        keel::MatRef<keel::c64>(AAc.as_ref(), n, n),
+        keel::MatRef<keel::c64>(BBc.as_ref(), n, n),
+        keel::MatRef<keel::c64>(Zc.as_ref(), n, n),
+        keel::MutMatRef<keel::c64>({Vd, n * n}, n, n),
+        keel::MutArrayRef<keel::c64>(evals.data(), n),
+        mr);
     for (keel::usize k = 0; k < n; ++k) Dd[k + k * n] = evals[k];
 
     if (!Aw.isComplex() && !Bw.isComplex()) {
@@ -539,8 +570,13 @@ bool try_eigs_generalized_smallestabs(const Value &A, const Value &B, keel::usiz
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Array<keel::f64> evals(k, scratch.allocator());
     auto V = Value::matrix(n, k, ValueType::DOUBLE, mr);
-    if (!keel::linalg::eigs_sym_generalized_smallest_abs(Aw.doubleData(), Bw.doubleData(), n, k,
-                                                 V.doubleDataMut(), evals.data(), mr)) {
+    if (!keel::linalg::eigs_sym_generalized_smallest_abs(
+            keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+            keel::MatRef<keel::f64>({Bw.doubleData(), n * n}, n, n),
+            k,
+            keel::MutMatRef<keel::f64>({V.doubleDataMut(), n * k}, n, k),
+            keel::MutArrayRef<keel::f64>(evals.data(), k),
+            mr).is_ok()) {
         return false;
     }
 
@@ -575,7 +611,10 @@ hess(const Value &A, keel::Allocator *mr)
         auto Pout = Value::complexMatrix(n, n, mr);
         if (n == 0) return keel::make_tuple(keel::move(Pout), keel::move(Hout));
         keel::copy(A.complexData(), A.complexData() + n * n, Hout.complexDataMut());
-        keel::linalg::hess_reduce(Hout.complexDataMut(), n, Pout.complexDataMut(), mr);
+        (void)keel::linalg::hess_reduce(
+            keel::MutMatRef<keel::c64>({Hout.complexDataMut(), n * n}, n, n),
+            keel::MutMatRef<keel::c64>({Pout.complexDataMut(), n * n}, n, n),
+            mr);
         return keel::make_tuple(detail::narrow_if_real(Pout, mr), detail::narrow_if_real(Hout, mr));
     }
     const bool wantSingle = (A.type() == ValueType::SINGLE);
@@ -588,7 +627,10 @@ hess(const Value &A, keel::Allocator *mr)
     auto Hout = Value::matrix(n, n, ValueType::DOUBLE, mr);
     auto Pout = Value::matrix(n, n, ValueType::DOUBLE, mr);
     keel::copy(Aw.doubleData(), Aw.doubleData() + n * n, Hout.doubleDataMut());
-    keel::linalg::hess_reduce(Hout.doubleDataMut(), n, Pout.doubleDataMut(), mr);
+    (void)keel::linalg::hess_reduce(
+        keel::MutMatRef<keel::f64>({Hout.doubleDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::f64>({Pout.doubleDataMut(), n * n}, n, n),
+        mr);
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(Pout, wantSingle, mr),
         detail::narrowDoubleToSingleIf(Hout, wantSingle, mr));
@@ -633,7 +675,11 @@ schur_general(const Value &A, keel::Allocator *mr)
         auto U = Value::complexMatrix(n, n, mr);
         auto T = Value::complexMatrix(n, n, mr);
         if (n == 0) return keel::make_tuple(keel::move(U), keel::move(T));
-        if (!keel::linalg::schur_complex(A.complexData(), n, U.complexDataMut(), T.complexDataMut(), mr)) {
+        if (!keel::linalg::schur_complex(
+                keel::MatRef<keel::c64>({A.complexData(), n * n}, n, n),
+                keel::MutMatRef<keel::c64>({U.complexDataMut(), n * n}, n, n),
+                keel::MutMatRef<keel::c64>({T.complexDataMut(), n * n}, n, n),
+                mr).is_ok()) {
             throw Error("eig: QR iteration failed to converge",
                         0, 0, "eig", "", "numkit:eig:qrNoConverge");
         }
@@ -649,7 +695,11 @@ schur_general(const Value &A, keel::Allocator *mr)
     Value Aw = detail::widenSingleToDouble(A, mr);
     auto U = Value::matrix(n, n, ValueType::DOUBLE, mr);
     auto T = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    keel::linalg::schur_real(Aw.doubleData(), n, U.doubleDataMut(), T.doubleDataMut(), mr);
+    (void)keel::linalg::schur_real(
+        keel::MatRef<keel::f64>({Aw.doubleData(), n * n}, n, n),
+        keel::MutMatRef<keel::f64>({U.doubleDataMut(), n * n}, n, n),
+        keel::MutMatRef<keel::f64>({T.doubleDataMut(), n * n}, n, n),
+        mr);
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(U, wantSingle, mr),
         detail::narrowDoubleToSingleIf(T, wantSingle, mr));
@@ -693,10 +743,10 @@ Value sylvester_sym(const Value &A, const Value &B, const Value &C,
     keel::Array<keel::f64> Y(n * m, 0.0, scratch.allocator());
     keel::Array<keel::f64> tmp(n * m, 0.0, scratch.allocator());
     // tmp = Va^T * C; Y = tmp * Vb
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
-               n, m, n, 1.0, Vad, n, Cd, n, 0.0, tmp.data(), n);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
-               n, m, m, 1.0, tmp.data(), n, Vbd, m, 0.0, Y.data(), n);
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::Trans, keel::linalg::MatrixTranspose::NoTrans,
+                             n, m, n, 1.0, Vad, n, Cd, n, 0.0, tmp.data(), n);
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                             n, m, m, 1.0, tmp.data(), n, Vbd, m, 0.0, Y.data(), n);
 
     for (keel::usize i = 0; i < n; ++i) {
         const keel::f64 dai = Dad[i + i * n];
@@ -712,10 +762,10 @@ Value sylvester_sym(const Value &A, const Value &B, const Value &C,
     auto out = Value::matrix(n, m, ValueType::DOUBLE, mr);
     keel::f64 *X = out.doubleDataMut();
     // tmp = Va * Y; X = tmp * Vb^T
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
-               n, m, n, 1.0, Vad, n, Y.data(), n, 0.0, tmp.data(), n);
-    keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans,
-               n, m, m, 1.0, tmp.data(), n, Vbd, m, 0.0, X, n);
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                             n, m, n, 1.0, Vad, n, Y.data(), n, 0.0, tmp.data(), n);
+    keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::Trans,
+                             n, m, m, 1.0, tmp.data(), n, Vbd, m, 0.0, X, n);
     return detail::narrowDoubleToSingleIf(out, wantSingle, mr);
 }
 
@@ -748,8 +798,8 @@ Value buildCompanion(keel::ArrayRef<Value> coeffs, keel::Allocator *mr)
     for (keel::usize i = 0; i < k; ++i) {
         Value Ai_w = detail::widenSingleToDouble(coeffs[i], mr);
         const keel::f64 *Aid = Ai_w.doubleData();
-        keel::linalg::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
-                   n, n, n, -1.0, Akid, n, Aid, n, 0.0, Ld + (k - 1) * n + (i * n) * N, N);
+        keel::linalg::blas::gemm(keel::linalg::MatrixTranspose::NoTrans, keel::linalg::MatrixTranspose::NoTrans,
+                                 n, n, n, -1.0, Akid, n, Aid, n, 0.0, Ld + (k - 1) * n + (i * n) * N, N);
     }
     return L;
 }

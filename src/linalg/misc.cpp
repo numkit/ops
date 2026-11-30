@@ -70,7 +70,10 @@ rref(const Value &A, bool have_tol, keel::f64 tol_user, keel::Allocator *mr)
         keel::copy(Aw.complexData(), Aw.complexData() + M * N, R.complexDataMut());
         const keel::f64 tol = have_tol ? tol_user
             : (wantSingle ? single_rref_default_tol(R.complexData(), M, N) : -1.0);
-        const keel::usize rank = keel::linalg::rref(R.complexDataMut(), M, N, tol, piv_cols.data());
+        const keel::usize rank = keel::linalg::rref(
+            keel::MutMatRef<keel::c64>({R.complexDataMut(), M * N}, M, N),
+            tol,
+            keel::MutArrayRef<keel::usize>(piv_cols.data(), piv_cols.size())).value_or(0);
         R = detail::narrow_if_real(R, mr);
 
         Value jb = Value::matrix(rank == 0 ? 0 : 1, rank, ValueType::DOUBLE, mr);
@@ -83,7 +86,10 @@ rref(const Value &A, bool have_tol, keel::f64 tol_user, keel::Allocator *mr)
     keel::copy(Aw.doubleData(), Aw.doubleData() + M * N, R.doubleDataMut());
     const keel::f64 tol = have_tol ? tol_user
         : (wantSingle ? single_rref_default_tol(R.doubleData(), M, N) : -1.0);
-    const keel::usize rank = keel::linalg::rref(R.doubleDataMut(), M, N, tol, piv_cols.data());
+    const keel::usize rank = keel::linalg::rref(
+        keel::MutMatRef<keel::f64>({R.doubleDataMut(), M * N}, M, N),
+        tol,
+        keel::MutArrayRef<keel::usize>(piv_cols.data(), piv_cols.size())).value_or(0);
 
     Value jb = Value::matrix(rank == 0 ? 0 : 1, rank, ValueType::DOUBLE, mr);
     keel::f64 *jbd = jb.doubleDataMut();

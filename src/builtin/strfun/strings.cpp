@@ -104,7 +104,7 @@ Value num2str(const Value &x, keel::Allocator *mr)
         prec = (e > 0 ? e : 0) + 5;
     }
     char buf[512];
-    return Value::fromString(keel::format_f64_general_to(buf, v, prec), mr);
+    return Value::fromString(keel::format_f64_general_to(v, prec, buf), mr);
 }
 
 Value num2str(const Value &x, keel::i32 N, keel::Allocator *mr)
@@ -130,7 +130,7 @@ Value num2str(const Value &x, keel::i32 N, keel::Allocator *mr)
     if (n < 1)  n = 1;
     if (n > 99) n = 99;
     char buf[256];
-    return Value::fromString(keel::format_f64_general_to(buf, v, n), mr);
+    return Value::fromString(keel::format_f64_general_to(v, n, buf), mr);
 }
 
 Value num2str(const Value &x, keel::StringRef fmt,
@@ -325,7 +325,7 @@ Value int2str(const Value &x, keel::Allocator *mr)
     keel::f64 r = keel::round(v);
     if (r == 0.0) r = 0.0;          // normalise -0 -> 0
     char buf[64];
-    return Value::fromString(keel::format_f64_fixed_to(buf, r, 0), mr);
+    return Value::fromString(keel::format_f64_fixed_to(r, 0, buf), mr);
 }
 
 Value validatestring(const Value &str, const Value &valid,
@@ -529,7 +529,7 @@ Value toString(const Value &x, keel::Allocator *mr)
         if (keel::is_nan(d)) return keel::String::from("NaN");
         if (keel::is_inf(d)) return keel::String::from(d < 0 ? "-Inf" : "Inf");
         char buf[64];
-        return keel::String::from(keel::format_f64_general_to(buf, d, 6));
+        return keel::String::from(keel::format_f64_general_to(d, 6, buf));
     };
     if (x.isString())
         return x;
@@ -558,7 +558,7 @@ Value toString(const Value &x, keel::Allocator *mr)
                 result.stringElemSet(i, el.asStringRef());
             else if (el.isNumeric() && el.isScalar()) {
                 char buf[64];
-                result.stringElemSet(i, keel::format_f64_general_to(buf, el.toScalar(), 6));
+                result.stringElemSet(i, keel::format_f64_general_to(el.toScalar(), 6, buf));
             } else {
                 throw Error(
                     "string: cell elements must be char, string, or numeric scalar",
@@ -972,7 +972,7 @@ Value mat2str(const Value &x, keel::i32 precision, keel::Allocator *mr)
     auto appendFmt = [prec](keel::String &dst, keel::f64 v) {
         if (v == 0.0) v = 0.0;   // normalize -0 → 0 (MATLAB never prints "-0")
         char buf[64];
-        dst.append(keel::format_f64_general_to(buf, v, prec));
+        dst.append(keel::format_f64_general_to(v, prec, buf));
     };
 
     // Complex: format each element INDEPENDENTLY (matches MATLAB mat2str) —
@@ -1813,7 +1813,7 @@ Value rats(const Value &x, keel::i32 len, keel::Allocator *mr)
         const keel::f64 tol = defaultRatTol(v);
         const auto exp = ratExpansion(v, tol);
         char nbuf[32];
-        const keel::StringRef ns = keel::format_i64_to(nbuf, exp.p);
+        const keel::StringRef ns = keel::format_i64_to(exp.p, nbuf);
         const keel::i32 nlen = keel::as<keel::i32>(ns.size());
         if (exp.q == 1) {
             const keel::i32 slack = keel::max(0, field_width - nlen);
@@ -1822,7 +1822,7 @@ Value rats(const Value &x, keel::i32 len, keel::Allocator *mr)
             return;
         }
         char dbuf[32];
-        const keel::StringRef ds = keel::format_i64_to(dbuf, exp.q);
+        const keel::StringRef ds = keel::format_i64_to(exp.q, dbuf);
         const keel::i32 dlen = keel::as<keel::i32>(ds.size());
         const keel::i32 n_pad = keel::max(0, num_width - nlen);
         const keel::i32 d_pad = keel::max(0, den_width - dlen);
