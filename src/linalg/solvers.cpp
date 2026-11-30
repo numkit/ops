@@ -135,15 +135,26 @@ lsqnonneg_impl(const Value &C, const Value &d, keel::Allocator *mr)
     R.x = Value::matrix(N, 1, ValueType::DOUBLE, mr);
     R.residual = Value::matrix(M, 1, ValueType::DOUBLE, mr);
 
-    const keel::linalg::NnlsStats st = (M == 0 || N == 0)
-        ? keel::linalg::blas::lsqnonneg(Cw.doubleData(), M, N, db.data(),
-                                        R.x.doubleDataMut(), R.residual.doubleDataMut(), mr)
-        : keel::linalg::lsqnonneg(
-              keel::MatRef<keel::f64>({Cw.doubleData(), M * N}, M, N),
-              db.as_ref(),
-              keel::MutArrayRef<keel::f64>(R.x.doubleDataMut(), N),
-              keel::MutArrayRef<keel::f64>(R.residual.doubleDataMut(), M),
-              mr).value_or(keel::linalg::NnlsStats{});
+    keel::linalg::NnlsStats st{};
+    if (M == 0 || N == 0) {
+        if (M > 0) {
+            keel::f64 *rd = R.residual.doubleDataMut();
+            keel::f64 rn = 0.0;
+            for (keel::usize i = 0; i < M; ++i) {
+                rd[i] = db[i];
+                rn += db[i] * db[i];
+            }
+            st.resnorm = rn;
+        }
+        st.converged = true;
+    } else {
+        st = keel::linalg::lsqnonneg(
+                 keel::MatRef<keel::f64>({Cw.doubleData(), M * N}, M, N),
+                 db.as_ref(),
+                 keel::MutArrayRef<keel::f64>(R.x.doubleDataMut(), N),
+                 keel::MutArrayRef<keel::f64>(R.residual.doubleDataMut(), M),
+                 mr).value_or(keel::linalg::NnlsStats{});
+    }
     R.resnorm = st.resnorm;
     R.iterations = keel::as<keel::i32>(st.iterations);
     R.x = detail::narrowDoubleToSingleIf(R.x, wantSingle, mr);

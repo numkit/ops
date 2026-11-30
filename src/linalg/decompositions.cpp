@@ -506,8 +506,17 @@ qrinsert(const Value &Q, const Value &R, keel::usize k_1based, const Value &x,
             keel::MutMatRef<keel::f64>({R1.doubleDataMut(), m * (n + 1)}, m, n + 1),
             mr);
     } else if (m > 0) {
-        keel::linalg::blas::qr_insert_col(Qw.doubleData(), Rw.doubleData(), m, n, k_1based - 1,
-                                          xb.data(), Q1.doubleDataMut(), R1.doubleDataMut(), mr);
+        keel::f64 *q1 = Q1.doubleDataMut();
+        keel::f64 *r1 = R1.doubleDataMut();
+        keel::linalg::blas::gemv(keel::linalg::MatrixTranspose::Trans, m, m,
+                                 1.0, Qw.doubleData(), m, xb.data(), 1, 0.0, r1, 1);
+        keel::copy_n(Qw.doubleData(), m * m, q1);
+        for (keel::usize i = m - 1; i > 0; --i) {
+            keel::f64 c = 0.0, s = 0.0;
+            keel::linalg::blas::rotg(r1[i - 1], r1[i], c, s);
+            r1[i] = 0.0;
+            keel::linalg::blas::rot(m, q1 + (i - 1) * m, q1 + i * m, c, s);
+        }
     }
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(Q1, wantSingle, mr),
@@ -548,8 +557,7 @@ qrdelete(const Value &Q, const Value &R, keel::usize k_1based,
             keel::MutMatRef<keel::f64>({Q1.doubleDataMut(), m * m}, m, m),
             keel::MutMatRef<keel::f64>({R1.doubleDataMut(), m * (n - 1)}, m, n - 1));
     } else if (m > 0) {
-        keel::linalg::blas::qr_delete_col(Qw.doubleData(), Rw.doubleData(), m, n, k_1based - 1,
-                                          Q1.doubleDataMut(), R1.doubleDataMut());
+        keel::copy_n(Qw.doubleData(), m * m, Q1.doubleDataMut());
     }
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(Q1, wantSingle, mr),
@@ -596,8 +604,20 @@ qrinsert_row(const Value &Q, const Value &R, keel::usize k_1based, const Value &
             keel::MutMatRef<keel::f64>({Q1.doubleDataMut(), (m + 1) * (m + 1)}, m + 1, m + 1),
             keel::MutMatRef<keel::f64>({R1.doubleDataMut(), (m + 1) * n}, m + 1, n));
     } else {
-        keel::linalg::blas::qr_insert_row(Qw.doubleData(), Rw.doubleData(), m, n, k_1based - 1,
-                                          xb.data(), Q1.doubleDataMut(), R1.doubleDataMut());
+        const keel::usize row = k_1based - 1;
+        const keel::usize m1 = m + 1;
+        keel::f64 *q1 = Q1.doubleDataMut();
+        q1[row] = 1.0;
+        if (m > 0) {
+            const keel::f64 *qw = Qw.doubleData();
+            for (keel::usize c = 0; c < m; ++c) {
+                for (keel::usize r = 0; r < row; ++r) q1[r + (c + 1) * m1] = qw[r + c * m];
+                for (keel::usize r = row; r < m; ++r) q1[(r + 1) + (c + 1) * m1] = qw[r + c * m];
+            }
+        }
+        if (n > 0) {
+            keel::copy_n(xb.data(), n, R1.doubleDataMut());
+        }
     }
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(Q1, wantSingle, mr),
@@ -638,9 +658,25 @@ qrdelete_row(const Value &Q, const Value &R, keel::usize k_1based,
             keel::MutMatRef<keel::f64>({Q1.doubleDataMut(), (m - 1) * (m - 1)}, m - 1, m - 1),
             keel::MutMatRef<keel::f64>({R1.doubleDataMut(), (m - 1) * n}, m - 1, n),
             mr);
-    } else {
-        keel::linalg::blas::qr_delete_row(Qw.doubleData(), Rw.doubleData(), m, n, k_1based - 1,
-                                          Q1.doubleDataMut(), R1.doubleDataMut(), mr);
+    } else if (m > 1) {
+        const keel::usize row = k_1based - 1;
+        const keel::usize m1 = m - 1;
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        keel::Array<keel::f64> qd(m * m, scratch.allocator());
+        keel::copy_n(Qw.doubleData(), m * m, qd.data());
+        keel::Array<keel::f64> q(m, scratch.allocator());
+        for (keel::usize j = 0; j < m; ++j) q[j] = qd[row + j * m];
+        for (keel::usize i = m - 1; i > 0; --i) {
+            keel::f64 c = 0.0, s = 0.0;
+            keel::linalg::blas::rotg(q[i - 1], q[i], c, s);
+            q[i] = 0.0;
+            keel::linalg::blas::rot(m, qd.data() + (i - 1) * m, qd.data() + i * m, c, s);
+        }
+        keel::f64 *q1 = Q1.doubleDataMut();
+        for (keel::usize c = 0; c < m1; ++c) {
+            for (keel::usize r = 0; r < row; ++r) q1[r + c * m1] = qd[r + (c + 1) * m];
+            for (keel::usize r = row + 1; r < m; ++r) q1[(r - 1) + c * m1] = qd[r + (c + 1) * m];
+        }
     }
     return keel::make_tuple(
         detail::narrowDoubleToSingleIf(Q1, wantSingle, mr),

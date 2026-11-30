@@ -176,7 +176,7 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
     Value t_val = Value::matrix(m, 1, ValueType::DOUBLE, mr);
     if (m > 0) keel::copy_n(sol.t.data(), m, t_val.doubleDataMut());
     Value y_val = Value::matrix(m, d, ValueType::DOUBLE, mr);
-    if (m * d > 0) keel::copy_n(sol.y_colmajor.data(), m * d, y_val.doubleDataMut());
+    if (m * d > 0) keel::copy_n(sol.y.data(), m * d, y_val.doubleDataMut());
     return {keel::move(t_val), keel::move(y_val)};
 }
 

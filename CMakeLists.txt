@@ -84,7 +84,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        9e165f4b9004d8b46dd15a683b9b7d192bcc7843
+        GIT_TAG        1ab4765c8c79f29ee2e705061829ead5deb243df
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -114,7 +114,7 @@ if(NOT TARGET keel::imagefile)
     FetchContent_Declare(
         keel_imagefile
         GIT_REPOSITORY https://github.com/keelcpp/imagefile.git
-        GIT_TAG        d49707e8689f7b9273c589f6a949bf430034ec55
+        GIT_TAG        7180efe4f9bc66904a8a67237988afc8d92d85ae
     )
     FetchContent_MakeAvailable(keel_imagefile)
 endif()
@@ -159,7 +159,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        964742186dc39b77b6eb41cb60c30fb0189e68ba
+        GIT_TAG        945d9ebd2f231d22b857d701569197b9c32561f8
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -235,7 +235,7 @@ if(NOT TARGET keel::ode)
     FetchContent_Declare(
         keel_ode
         GIT_REPOSITORY https://github.com/keelcpp/ode.git
-        GIT_TAG        e6d0eb49cb325a6db2bdced88a00155500b3e92c
+        GIT_TAG        51390d6b7bc61cc2b3d146d30b396d4b59715635
     )
     FetchContent_MakeAvailable(keel_ode)
 endif()
@@ -292,7 +292,7 @@ if(NOT TARGET keel::poly)
     FetchContent_Declare(
         keel_poly
         GIT_REPOSITORY https://github.com/keelcpp/poly.git
-        GIT_TAG        dd47224dca0a5fa75535b52dab878504cc6711c0
+        GIT_TAG        85cc14217a95a3d89a392a8bcf13bf15ea76d171
     )
     FetchContent_MakeAvailable(keel_poly)
 endif()

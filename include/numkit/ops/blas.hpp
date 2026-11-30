@@ -11,7 +11,7 @@
 
 namespace numkit::ops {
 
-using keel::linalg::blas::lu_panel;
+using keel::linalg::lapack::lu_panel;
 
 /// @brief Returns the number of threads used in the most recent gemm call.
 inline keel::usize get_last_gemm_threads_used() noexcept {
