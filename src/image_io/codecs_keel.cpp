@@ -52,12 +52,52 @@ ValueType mapSampleType(keel::imagefile::SampleType st) {
 template <typename T>
 void transposeInterleavedToPlanar(const T *src, T *dst,
                                   keel::usize H, keel::usize W, keel::usize C) {
+    constexpr keel::usize kTile = 32;
     const keel::usize plane = H * W;
     if (C == 1) {
-        for (keel::usize r = 0; r < H; ++r) {
-            const T *row = src + r * W;
-            for (keel::usize c = 0; c < W; ++c) {
-                dst[c * H + r] = row[c];
+        T tile[kTile][kTile + 1];
+        for (keel::usize r0 = 0; r0 < H; r0 += kTile) {
+            const keel::usize nr = (r0 + kTile <= H) ? kTile : (H - r0);
+            for (keel::usize c0 = 0; c0 < W; c0 += kTile) {
+                const keel::usize nc = (c0 + kTile <= W) ? kTile : (W - c0);
+                for (keel::usize dr = 0; dr < nr; ++dr) {
+                    const T *row = src + (r0 + dr) * W + c0;
+                    for (keel::usize dc = 0; dc < nc; ++dc) {
+                        tile[dc][dr] = row[dc];
+                    }
+                }
+                for (keel::usize dc = 0; dc < nc; ++dc) {
+                    keel::mem_copy(dst + (c0 + dc) * H + r0, tile[dc], nr * sizeof(T));
+                }
+            }
+        }
+        return;
+    }
+    if (C == 3) {
+        T tile0[kTile][kTile + 1];
+        T tile1[kTile][kTile + 1];
+        T tile2[kTile][kTile + 1];
+        T *dst0 = dst;
+        T *dst1 = dst + plane;
+        T *dst2 = dst + 2 * plane;
+        for (keel::usize r0 = 0; r0 < H; r0 += kTile) {
+            const keel::usize nr = (r0 + kTile <= H) ? kTile : (H - r0);
+            for (keel::usize c0 = 0; c0 < W; c0 += kTile) {
+                const keel::usize nc = (c0 + kTile <= W) ? kTile : (W - c0);
+                for (keel::usize dr = 0; dr < nr; ++dr) {
+                    const T *row = src + ((r0 + dr) * W + c0) * 3;
+                    for (keel::usize dc = 0; dc < nc; ++dc) {
+                        tile0[dc][dr] = row[dc * 3 + 0];
+                        tile1[dc][dr] = row[dc * 3 + 1];
+                        tile2[dc][dr] = row[dc * 3 + 2];
+                    }
+                }
+                for (keel::usize dc = 0; dc < nc; ++dc) {
+                    const keel::usize off = (c0 + dc) * H + r0;
+                    keel::mem_copy(dst0 + off, tile0[dc], nr * sizeof(T));
+                    keel::mem_copy(dst1 + off, tile1[dc], nr * sizeof(T));
+                    keel::mem_copy(dst2 + off, tile2[dc], nr * sizeof(T));
+                }
             }
         }
         return;
@@ -69,6 +109,70 @@ void transposeInterleavedToPlanar(const T *src, T *dst,
             const T *px = row + c * C;
             for (keel::usize ch = 0; ch < C; ++ch) {
                 dst[ch * plane + dstBase] = px[ch];
+            }
+        }
+    }
+}
+
+template <typename T>
+void transposePlanarToInterleaved(const T *src, T *dst,
+                                  keel::usize H, keel::usize W, keel::usize C) {
+    constexpr keel::usize kTile = 32;
+    const keel::usize plane = H * W;
+    if (C == 1) {
+        T tile[kTile][kTile + 1];
+        for (keel::usize c0 = 0; c0 < W; c0 += kTile) {
+            const keel::usize nc = (c0 + kTile <= W) ? kTile : (W - c0);
+            for (keel::usize r0 = 0; r0 < H; r0 += kTile) {
+                const keel::usize nr = (r0 + kTile <= H) ? kTile : (H - r0);
+                for (keel::usize dc = 0; dc < nc; ++dc) {
+                    const T *col = src + (c0 + dc) * H + r0;
+                    for (keel::usize dr = 0; dr < nr; ++dr) {
+                        tile[dr][dc] = col[dr];
+                    }
+                }
+                for (keel::usize dr = 0; dr < nr; ++dr) {
+                    keel::mem_copy(dst + (r0 + dr) * W + c0, tile[dr], nc * sizeof(T));
+                }
+            }
+        }
+        return;
+    }
+    if (C == 3) {
+        T tile0[kTile][kTile + 1];
+        T tile1[kTile][kTile + 1];
+        T tile2[kTile][kTile + 1];
+        const T *src0 = src;
+        const T *src1 = src + plane;
+        const T *src2 = src + 2 * plane;
+        for (keel::usize c0 = 0; c0 < W; c0 += kTile) {
+            const keel::usize nc = (c0 + kTile <= W) ? kTile : (W - c0);
+            for (keel::usize r0 = 0; r0 < H; r0 += kTile) {
+                const keel::usize nr = (r0 + kTile <= H) ? kTile : (H - r0);
+                for (keel::usize dc = 0; dc < nc; ++dc) {
+                    const keel::usize off = (c0 + dc) * H + r0;
+                    for (keel::usize dr = 0; dr < nr; ++dr) {
+                        tile0[dr][dc] = src0[off + dr];
+                        tile1[dr][dc] = src1[off + dr];
+                        tile2[dr][dc] = src2[off + dr];
+                    }
+                }
+                for (keel::usize dr = 0; dr < nr; ++dr) {
+                    T *row = dst + ((r0 + dr) * W + c0) * 3;
+                    for (keel::usize dc = 0; dc < nc; ++dc) {
+                        row[dc * 3 + 0] = tile0[dr][dc];
+                        row[dc * 3 + 1] = tile1[dr][dc];
+                        row[dc * 3 + 2] = tile2[dr][dc];
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for (keel::usize r = 0; r < H; ++r) {
+        for (keel::usize c = 0; c < W; ++c) {
+            for (keel::usize ch = 0; ch < C; ++ch) {
+                dst[(r * W + c) * C + ch] = src[ch * plane + c * H + r];
             }
         }
     }
@@ -228,29 +332,13 @@ PackedImageBuffer packStandardImage(const Value &A, bool allowU16, bool allow4Ch
         out.sampleType = keel::imagefile::SampleType::U16;
         out.bytes.resize(H * W * C * sizeof(keel::u16));
         auto *dst = reinterpret_cast<keel::u16 *>(out.bytes.data());
-        const auto *src = A.uint16Data();
-        for (keel::usize r = 0; r < H; ++r) {
-            for (keel::usize c = 0; c < W; ++c) {
-                for (keel::usize ch = 0; ch < C; ++ch) {
-                    const keel::usize idx = (C == 1) ? (c * H + r) : (ch * plane + c * H + r);
-                    dst[(r * W + c) * C + ch] = src[idx];
-                }
-            }
-        }
+        transposePlanarToInterleaved(A.uint16Data(), dst, H, W, C);
     } else {
         out.sampleType = keel::imagefile::SampleType::U8;
         out.bytes.resize(H * W * C);
         auto *dst = out.bytes.data();
         if (A.type() == ValueType::UINT8) {
-            const auto *src = A.uint8Data();
-            for (keel::usize r = 0; r < H; ++r) {
-                for (keel::usize c = 0; c < W; ++c) {
-                    for (keel::usize ch = 0; ch < C; ++ch) {
-                        const keel::usize idx = (C == 1) ? (c * H + r) : (ch * plane + c * H + r);
-                        dst[(r * W + c) * C + ch] = src[idx];
-                    }
-                }
-            }
+            transposePlanarToInterleaved(A.uint8Data(), dst, H, W, C);
         } else {
             for (keel::usize r = 0; r < H; ++r) {
                 for (keel::usize c = 0; c < W; ++c) {
