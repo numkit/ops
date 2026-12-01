@@ -607,12 +607,12 @@ Value mpower(const Value &a, const Value &b, keel::Allocator *mr)
 
 // ── Comparisons ──────────────────────────────────────────────────────────
 
-Value eq(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::EQ, a, b); }
-Value ne(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::NE, a, b); }
-Value lt(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::LT, a, b); }
-Value gt(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::GT, a, b); }
-Value le(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::LE, a, b); }
-Value ge(const Value &a, const Value &b, keel::Allocator *) { return compareImpl(Cmp::GE, a, b); }
+Value eq(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::EQ, a, b, mr); }
+Value ne(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::NE, a, b, mr); }
+Value lt(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::LT, a, b, mr); }
+Value gt(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::GT, a, b, mr); }
+Value le(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::LE, a, b, mr); }
+Value ge(const Value &a, const Value &b, keel::Allocator *mr) { return compareImpl(Cmp::GE, a, b, mr); }
 
 // ── Logical ──────────────────────────────────────────────────────────────
 

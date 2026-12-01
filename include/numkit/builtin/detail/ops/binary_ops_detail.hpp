@@ -312,19 +312,20 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
     return false;
 }
 
-[[maybe_unused]] Value compareImpl(Cmp c, const Value &a, const Value &b)
+[[maybe_unused]] Value compareImpl(Cmp c, const Value &a, const Value &b,
+                                   keel::Allocator *mr = nullptr)
 {
     if (a.isChar() && b.isChar()) {
         if (c == Cmp::EQ)
-            return Value::logicalScalar(a.toString() == b.toString(), nullptr);
+            return Value::logicalScalar(a.toString(mr) == b.toString(mr), mr);
         if (c == Cmp::NE)
-            return Value::logicalScalar(a.toString() != b.toString(), nullptr);
+            return Value::logicalScalar(a.toString(mr) != b.toString(mr), mr);
     }
 
     if (a.isString() || b.isString()) {
-        auto toStr = [](const Value &v) -> keel::String {
+        auto toStr = [mr](const Value &v) -> keel::String {
             if (v.isString() || v.isChar())
-                return v.toString();
+                return v.toString(mr);
             throw Error("Comparison between string and non-string is not supported",
                          0, 0, "compare", "", "numkit:compare:stringType");
         };
@@ -334,20 +335,18 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
         if (cmpRes == 0)
             cmpRes = (sa.size() < sb.size()) ? -1 : (sa.size() > sb.size() ? 1 : 0);
         switch (c) {
-        case Cmp::EQ: return Value::logicalScalar(cmpRes == 0, nullptr);
-        case Cmp::NE: return Value::logicalScalar(cmpRes != 0, nullptr);
-        case Cmp::LT: return Value::logicalScalar(cmpRes <  0, nullptr);
-        case Cmp::GT: return Value::logicalScalar(cmpRes >  0, nullptr);
-        case Cmp::LE: return Value::logicalScalar(cmpRes <= 0, nullptr);
-        case Cmp::GE: return Value::logicalScalar(cmpRes >= 0, nullptr);
+        case Cmp::EQ: return Value::logicalScalar(cmpRes == 0, mr);
+        case Cmp::NE: return Value::logicalScalar(cmpRes != 0, mr);
+        case Cmp::LT: return Value::logicalScalar(cmpRes <  0, mr);
+        case Cmp::GT: return Value::logicalScalar(cmpRes >  0, mr);
+        case Cmp::LE: return Value::logicalScalar(cmpRes <= 0, mr);
+        case Cmp::GE: return Value::logicalScalar(cmpRes >= 0, mr);
         }
     }
 
     if (a.isComplex() || b.isComplex()) {
-        // MATLAB R2025b: EQ/NE use full complex equality; the orderings
-        // (< > <= >=) compare REAL parts only — the imaginary part is
-        // ignored entirely (verified: (0+1i) < 2 -> 1, 2 < (0+1i) -> 0,
-        // (3+4i) < (1+0i) -> 0, elementwise on arrays).
+        // EQ/NE use full complex equality; the orderings (< > <= >=)
+        // compare REAL parts only — the imaginary part is ignored entirely.
         auto cmpC = [c](keel::c64 x, keel::c64 y) -> bool {
             switch (c) {
             case Cmp::EQ: return x.real() == y.real() && x.imag() == y.imag();
@@ -364,47 +363,50 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
                 return v.complexData()[i];
             return keel::c64(v.type() == ValueType::LOGICAL
                                 ? keel::as<keel::f64>(v.logicalData()[i])
-                                : v.doubleData()[i],
+                                : v.elemAsDouble(i),
                            0.0);
         };
         if (a.isScalar() && b.isScalar()) {
             keel::c64 ca = a.isComplex() ? a.toComplex() : keel::c64(a.toScalar(), 0.0);
             keel::c64 cb = b.isComplex() ? b.toComplex() : keel::c64(b.toScalar(), 0.0);
-            return Value::logicalScalar(cmpC(ca, cb), nullptr);
+            return Value::logicalScalar(cmpC(ca, cb), mr);
         }
         if (a.isScalar()) {
             keel::c64 ca = a.isComplex() ? a.toComplex() : keel::c64(a.toScalar(), 0.0);
-            auto r = createLike(b, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
+            keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < b.numel(); ++i)
-                r.logicalDataMut()[i] = cmpC(ca, getC(b, i)) ? 1 : 0;
+                dst[i] = cmpC(ca, getC(b, i)) ? 1 : 0;
             return r;
         }
         if (b.isScalar()) {
             keel::c64 cb = b.isComplex() ? b.toComplex() : keel::c64(b.toScalar(), 0.0);
-            auto r = createLike(a, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
+            keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < a.numel(); ++i)
-                r.logicalDataMut()[i] = cmpC(getC(a, i), cb) ? 1 : 0;
+                dst[i] = cmpC(getC(a, i), cb) ? 1 : 0;
             return r;
         }
         if (a.dims() != b.dims())
             throw Error(keel::format("Matrix dimensions must agree for comparison. a=[{}x{}], b=[{}x{}]",
                                      a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
                         0, 0, "compareImpl", "", "numkit:compare:dimMismatch");
-        auto r = createLike(a, ValueType::LOGICAL, nullptr);
+        auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
         for (keel::usize i = 0; i < a.numel(); ++i)
-            r.logicalDataMut()[i] = cmpC(getC(a, i), getC(b, i)) ? 1 : 0;
+            dst[i] = cmpC(getC(a, i), getC(b, i)) ? 1 : 0;
         return r;
     }
 
     {
         Value r;
         switch (c) {
-        case Cmp::EQ: r = ops::eqFast(a, b); break;
-        case Cmp::NE: r = ops::neFast(a, b); break;
-        case Cmp::LT: r = ops::ltFast(a, b); break;
-        case Cmp::GT: r = ops::gtFast(a, b); break;
-        case Cmp::LE: r = ops::leFast(a, b); break;
-        case Cmp::GE: r = ops::geFast(a, b); break;
+        case Cmp::EQ: r = ops::eqFast(a, b, mr); break;
+        case Cmp::NE: r = ops::neFast(a, b, mr); break;
+        case Cmp::LT: r = ops::ltFast(a, b, mr); break;
+        case Cmp::GT: r = ops::gtFast(a, b, mr); break;
+        case Cmp::LE: r = ops::leFast(a, b, mr); break;
+        case Cmp::GE: r = ops::geFast(a, b, mr); break;
         }
         if (!r.isUnset()) return r;
     }
@@ -422,7 +424,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
     };
 
     if (a.isScalar() && b.isScalar())
-        return Value::logicalScalar(applyCmp(c, getDScalar(a), getDScalar(b)), nullptr);
+        return Value::logicalScalar(applyCmp(c, getDScalar(a), getDScalar(b)), mr);
 
     auto elemD = [](const Value &v, keel::usize i) -> keel::f64 {
         if (v.isLogical()) return v.logicalData()[i];
@@ -432,7 +434,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
 
     if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4) {
         if (a.isScalar()) {
-            auto r = createLike(b, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
             keel::f64 s = getDScalar(a);
             keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < b.numel(); ++i)
@@ -440,7 +442,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
             return r;
         }
         if (b.isScalar()) {
-            auto r = createLike(a, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
             keel::f64 s = getDScalar(b);
             keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < a.numel(); ++i)
@@ -451,7 +453,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
         if (!broadcastDimsND(a.dims(), b.dims(), outD))
             throw Error("ND dimensions must broadcast for comparison: each axis must match or be 1",
                          0, 0, "compare", "", "numkit:dimagree");
-        auto r = createForDims(outD, ValueType::LOGICAL, nullptr);
+        auto r = ops::createForDimsUninit(outD, ValueType::LOGICAL, mr);
         keel::u8 *dst = r.logicalDataMut();
         forEachNDPair(a.dims(), b.dims(), outD,
             [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
@@ -462,17 +464,19 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
 
     if (a.dims().is3D() || b.dims().is3D()) {
         if (a.isScalar()) {
-            auto r = createLike(b, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
             keel::f64 s = getDScalar(a);
+            keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < b.numel(); ++i)
-                r.logicalDataMut()[i] = applyCmp(c, s, elemD(b, i)) ? 1 : 0;
+                dst[i] = applyCmp(c, s, elemD(b, i)) ? 1 : 0;
             return r;
         }
         if (b.isScalar()) {
-            auto r = createLike(a, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
             keel::f64 s = getDScalar(b);
+            keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < a.numel(); ++i)
-                r.logicalDataMut()[i] = applyCmp(c, elemD(a, i), s) ? 1 : 0;
+                dst[i] = applyCmp(c, elemD(a, i), s) ? 1 : 0;
             return r;
         }
         const keel::usize aR = a.dims().rows(), aC = a.dims().cols();
@@ -485,13 +489,14 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
                          0, 0, "compare", "", "numkit:dimagree");
 
         if (aR == bR && aC == bC && aP == bP) {
-            auto r = createLike(a, ValueType::LOGICAL, nullptr);
+            auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
+            keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < a.numel(); ++i)
-                r.logicalDataMut()[i] = applyCmp(c, elemD(a, i), elemD(b, i)) ? 1 : 0;
+                dst[i] = applyCmp(c, elemD(a, i), elemD(b, i)) ? 1 : 0;
             return r;
         }
-        auto r = (outP > 1) ? Value::matrix3d(outR, outC, outP, ValueType::LOGICAL, nullptr)
-                            : Value::matrix(outR, outC, ValueType::LOGICAL, nullptr);
+        auto r = (outP > 1) ? Value::matrix3dUninit(outR, outC, outP, ValueType::LOGICAL, mr)
+                            : Value::matrixUninit(outR, outC, ValueType::LOGICAL, mr);
         keel::u8 *dst = r.logicalDataMut();
         for (keel::usize pp = 0; pp < outP; ++pp)
             for (keel::usize cc = 0; cc < outC; ++cc)
@@ -512,7 +517,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
                                  ar, ac, br, bc),
                     0, 0, "compareString", "", "numkit:compare:dimMismatch");
 
-    auto r = Value::matrix(outR, outC, ValueType::LOGICAL, nullptr);
+    auto r = Value::matrixUninit(outR, outC, ValueType::LOGICAL, mr);
     keel::u8 *dst = r.logicalDataMut();
     for (keel::usize col = 0; col < outC; ++col) {
         keel::usize ca = (ac == 1) ? 0 : col;
