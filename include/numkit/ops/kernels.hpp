@@ -75,4 +75,15 @@ NUMKIT_OPS_API void expDouble  (const keel::f64 *x, keel::f64 *out, keel::usize 
 NUMKIT_OPS_API void asinhDouble(const keel::f64 *x, keel::f64 *out, keel::usize n);
 NUMKIT_OPS_API void expm1Double(const keel::f64 *x, keel::f64 *out, keel::usize n);
 
+NUMKIT_OPS_API void sinSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void cosSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void tanSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void atanSingle (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void sinhSingle (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void coshSingle (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void tanhSingle (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void expSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void asinhSingle(const keel::f32 *x, keel::f32 *out, keel::usize n);
+NUMKIT_OPS_API void expm1Single(const keel::f32 *x, keel::f32 *out, keel::usize n);
+
 } // namespace numkit::ops

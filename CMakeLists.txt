@@ -50,6 +50,8 @@ foreach(_keel_pair
     "KEEL_FFT:fft"
     "KEEL_RANDOM:random"
     "KEEL_LINALG:linalg"
+    "KEEL_VMATH:vmath"
+    "KEEL_SPECFUN:specfun"
 )
     string(REPLACE ":" ";" _keel_parts "${_keel_pair}")
     list(GET _keel_parts 0 _keel_var)
@@ -73,9 +75,15 @@ set(KEEL_IMAGEFILE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_FFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_RANDOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_LINALG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_VMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(KEEL_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_FFT_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
+set(KEEL_VMATH_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
+set(KEEL_VMATH_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
+set(KEEL_SPECFUN_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
+set(KEEL_SPECFUN_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -84,7 +92,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        1ab4765c8c79f29ee2e705061829ead5deb243df
+        GIT_TAG        4d7151744f7963edfaf5bb50a701efac344f769e
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -164,6 +172,25 @@ if(NOT TARGET keel::linalg)
     FetchContent_MakeAvailable(keel_linalg)
 endif()
 
+if(NOT TARGET keel::vmath)
+    find_package(keel_vmath QUIET CONFIG)
+    if(TARGET keel::keel_vmath AND NOT TARGET keel::vmath)
+        add_library(keel::vmath ALIAS keel::keel_vmath)
+    endif()
+endif()
+if(NOT TARGET keel::vmath)
+    set(KEEL_VMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/vmath/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_VMATH)
+        set(FETCHCONTENT_SOURCE_DIR_KEEL_VMATH "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/vmath" CACHE PATH "Local keel_vmath checkout")
+    endif()
+    FetchContent_Declare(
+        keel_vmath
+        GIT_REPOSITORY https://github.com/keelcpp/vmath.git
+        GIT_TAG        63e96657c3b42fdf6bf5d28f3722d5385985fe15
+    )
+    FetchContent_MakeAvailable(keel_vmath)
+endif()
+
 if(NOT TARGET keel::specfun)
     find_package(keel_specfun QUIET CONFIG)
     if(TARGET keel::keel_specfun AND NOT TARGET keel::specfun)
@@ -178,7 +205,7 @@ if(NOT TARGET keel::specfun)
     FetchContent_Declare(
         keel_specfun
         GIT_REPOSITORY https://github.com/keelcpp/specfun.git
-        GIT_TAG        372e8eed69b0b4ca5db23fec8422c78ac260cd59
+        GIT_TAG        6c869dff50fbd60bda6e7b102692ef8fd0a4be4f
     )
     FetchContent_MakeAvailable(keel_specfun)
 endif()
@@ -328,6 +355,7 @@ set(NUMKIT_OPS_SOURCES
     src/kernels/kernels.cpp
     src/fused/fused_complex.cpp
     src/fused/fused_scalar.cpp
+    src/fused/fused_vmath.cpp
 )
 
 if(NUMKIT_WITH_SIMD)
@@ -340,11 +368,9 @@ if(NUMKIT_WITH_SIMD)
         src/fused/fused_axpby_highway.cpp
         src/fused/fused_shift_scale_highway.cpp
         src/fused/fused_abs_highway.cpp
-        src/fused/fused_unary_affine_highway.cpp
         src/fused/fused_sq_highway.cpp
         src/fused/fused_complex_dot_highway.cpp
         src/fused/fused_soft_threshold_highway.cpp
-        src/fused/fused_trans_affine_highway.cpp
     )
 else()
     list(APPEND NUMKIT_OPS_SOURCES
@@ -394,7 +420,7 @@ target_include_directories(numkit_ops
 )
 
 target_link_libraries(numkit_ops
-    PUBLIC numkit_value keel::random keel::linalg keel::specfun keel::geom keel::interp keel::ode keel::quad keel::optim keel::poly keel::signal
+    PUBLIC numkit_value keel::random keel::linalg keel::vmath keel::specfun keel::geom keel::interp keel::ode keel::quad keel::optim keel::poly keel::signal
     PRIVATE hwy hwy_contrib keel::compress keel::imagefile keel::fft
 )
 

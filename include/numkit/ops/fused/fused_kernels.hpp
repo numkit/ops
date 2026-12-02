@@ -100,6 +100,12 @@ void fusedAbsShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
 enum class UnaryAffineFn { Sqrt, Floor, Ceil, Fix, Round };
 void fusedUnaryAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
                       UnaryAffineFn fn, keel::f64 *out, keel::usize n);
+void fusedUnaryAffine(const keel::f32 *x, keel::f32 scale, keel::f32 offset,
+                      UnaryAffineFn fn, keel::f32 *out, keel::usize n);
+[[nodiscard]] bool tryFusedUnaryAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
+                                       UnaryAffineFn fn, keel::f64 *out, keel::usize n);
+[[nodiscard]] bool tryFusedUnaryAffine(const keel::f32 *x, keel::f32 scale, keel::f32 offset,
+                                       UnaryAffineFn fn, keel::f32 *out, keel::usize n);
 
 // out[i] = f((x[i] - sub) / div) — the divide-inner variant (f(x./d),
 // f((x-c)./d)). Sub-then-Div is a distinct rounding from scale*x+offset, so it
@@ -107,6 +113,12 @@ void fusedUnaryAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
 // exact) → bit-identical to the per-op f((x-c)./d).
 void fusedUnaryShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
                         UnaryAffineFn fn, keel::f64 *out, keel::usize n);
+void fusedUnaryShiftDiv(const keel::f32 *x, keel::f32 sub, keel::f32 div,
+                        UnaryAffineFn fn, keel::f32 *out, keel::usize n);
+[[nodiscard]] bool tryFusedUnaryShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
+                                         UnaryAffineFn fn, keel::f64 *out, keel::usize n);
+[[nodiscard]] bool tryFusedUnaryShiftDiv(const keel::f32 *x, keel::f32 sub, keel::f32 div,
+                                         UnaryAffineFn fn, keel::f32 *out, keel::usize n);
 
 // out[i] = (scale*x[i] + offset)^2   — squared affine (energy, squared error,
 // squared deviation `(x-c).^2`). Mul, Add, then a final Mul (the square); three
@@ -154,11 +166,23 @@ enum class TransAffineFn { Exp, Expm1, Log, Log2, Log10, Sin, Cos, Tanh,
                            Log1p, Cosh, Tan };
 void fusedTransAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
                       TransAffineFn fn, keel::f64 *out, keel::usize n);
+void fusedTransAffine(const keel::f32 *x, keel::f32 scale, keel::f32 offset,
+                      TransAffineFn fn, keel::f32 *out, keel::usize n);
+[[nodiscard]] bool tryFusedTransAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
+                                       TransAffineFn fn, keel::f64 *out, keel::usize n);
+[[nodiscard]] bool tryFusedTransAffine(const keel::f32 *x, keel::f32 scale, keel::f32 offset,
+                                       TransAffineFn fn, keel::f32 *out, keel::usize n);
 
 // out[i] = f((x[i] - sub) / div) — the divide-inner variant (f(x./d),
 // f((x-c)./d)) of fusedTransAffine. Same mirror-the-nk-loop discipline.
 void fusedTransShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
                         TransAffineFn fn, keel::f64 *out, keel::usize n);
+void fusedTransShiftDiv(const keel::f32 *x, keel::f32 sub, keel::f32 div,
+                        TransAffineFn fn, keel::f32 *out, keel::usize n);
+[[nodiscard]] bool tryFusedTransShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
+                                         TransAffineFn fn, keel::f64 *out, keel::usize n);
+[[nodiscard]] bool tryFusedTransShiftDiv(const keel::f32 *x, keel::f32 sub, keel::f32 div,
+                                         TransAffineFn fn, keel::f32 *out, keel::usize n);
 
 // ---- complex-input kernels ---------------------------------------------
 // When the array operand is complex, fusion routes here. These are scalar

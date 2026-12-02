@@ -1,6 +1,7 @@
-// toolboxes/builtin/src/math/elementary/special.cpp
+// src/builtin/specfun/special.cpp
 //
-// Special functions — thin Value adapters delegating to keel::specfun (<keel/specfun.h>).
+// Special functions — Value adapters delegating to keel::specfun (<keel/specfun.h>),
+// including SIMD/parallel batch paths for erf, erfc, erfcx, gamma, and gammaln.
 
 #include <keel/arena.h>
 #include <keel/array.h>
@@ -11,33 +12,72 @@
 #include <keel/memory.h>
 #include <keel/specfun.h>
 #include <numkit/builtin/specfun.hpp>
-
 #include <numkit/ops/helpers.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 
+#include "../elfun/_unary_hint.hpp"
+#include "../elfun/vmath_dispatch.hpp"
 
 namespace numkit::builtin {
 
-Value gammaFn(const Value &x, keel::Allocator *mr) { return gamma(x, mr); }
+Value gammaFn(const Value &x, keel::Allocator *mr) { return gamma(x, nullptr, mr); }
 
-Value gamma(const Value &x, keel::Allocator *mr)
+Value gamma(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::gamma(v); }, mr);
+    return vmath_detail::dispatchRealOnlyUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::gamma(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::gamma(in, out, n); },
+        [](keel::f64 v) { return keel::specfun::gamma(v); },
+        mr);
 }
 
-Value gammaln(const Value &x, keel::Allocator *mr)
+Value gammaln(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::gammaln(v); }, mr);
+    return vmath_detail::dispatchRealOnlyUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::gammaln(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::gammaln(in, out, n); },
+        [](keel::f64 v) { return keel::specfun::gammaln(v); },
+        mr);
 }
 
-// erf is backend-split (SLEEF-ported Highway dd kernel) and lives in
-// special_highway.cpp + special_portable.cpp, like exp / log.
-
-Value erfc(const Value &x, keel::Allocator *mr)
+Value erf(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::erfc(v); }, mr);
+    return vmath_detail::dispatchRealOnlyUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erf(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erf(in, out, n); },
+        [](keel::f64 v) { return keel::specfun::erf(v); },
+        mr);
 }
+
+Value erfc(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchRealOnlyUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erfc(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erfc(in, out, n); },
+        [](keel::f64 v) { return keel::specfun::erfc(v); },
+        mr);
+}
+
+Value erfcx(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchRealOnlyUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erfcx(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erfcx(in, out, n); },
+        [](keel::f64 v) { return keel::specfun::erfcx(v); },
+        mr);
+}
+
+Value gamma  (const Value &x, keel::Allocator *mr) { return gamma  (x, nullptr, mr); }
+Value gammaln(const Value &x, keel::Allocator *mr) { return gammaln(x, nullptr, mr); }
+Value erf    (const Value &x, keel::Allocator *mr) { return erf    (x, nullptr, mr); }
+Value erfc   (const Value &x, keel::Allocator *mr) { return erfc   (x, nullptr, mr); }
+Value erfcx  (const Value &x, keel::Allocator *mr) { return erfcx  (x, nullptr, mr); }
 
 Value erfinv(const Value &x, keel::Allocator *mr)
 {
@@ -47,11 +87,6 @@ Value erfinv(const Value &x, keel::Allocator *mr)
 Value erfcinv(const Value &x, keel::Allocator *mr)
 {
     return unaryDouble(x, [](keel::f64 v) { return keel::specfun::erfcinv(v); }, mr);
-}
-
-Value erfcx(const Value &x, keel::Allocator *mr)
-{
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::erfcx(v); }, mr);
 }
 
 Value beta(const Value &z, const Value &w, keel::Allocator *mr)
@@ -193,6 +228,11 @@ Value airy(keel::i32 k, const Value &x, keel::Allocator *mr)
         default: break;
     }
     return unaryDouble(x, [ak](keel::f64 v) { return keel::specfun::airy(v, ak); }, mr);
+}
+
+Value airy(const Value &z, keel::Allocator *mr)
+{
+    return airy(0, z, mr);
 }
 
 Value gammaincinv(const Value &P, const Value &a, keel::Allocator *mr)

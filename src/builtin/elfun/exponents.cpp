@@ -1,21 +1,217 @@
-// src/builtin/src/elfun/exponents.cpp
+// src/builtin/elfun/exponents.cpp
 //
-// Scalar exponentials, power scaling, and roots for numkit::builtin.
+// Unified exponentials, logarithms, powers, and roots backed by keel::vmath.
 
-#include <keel/memory.h>
-#include <keel/math.h>
 #include <keel/complex.h>
+#include <keel/core.h>
+#include <keel/math.h>
+#include <keel/memory.h>
+#include <keel/vmath.h>
 #include <numkit/builtin/elfun.hpp>
-#include <numkit/value/value.hpp>
-#include <numkit/value/error.hpp>
 #include <numkit/ops/helpers.hpp>
+#include <numkit/value/error.hpp>
+#include <numkit/value/value.hpp>
 
 #include "_unary_hint.hpp"
+#include "vmath_dispatch.hpp"
 
 namespace numkit::builtin {
 
-Value exp(const Value &x, keel::Allocator *mr) { return exp(x, nullptr, mr); }
-Value log(const Value &x, keel::Allocator *mr) { return log(x, nullptr, mr); }
+namespace {
+
+inline bool inNonNegDomain(keel::f64 v) noexcept
+{
+    return keel::is_nan(v) || (v >= 0.0);
+}
+
+inline bool inGeMinusOneDomain(keel::f64 v) noexcept
+{
+    return keel::is_nan(v) || (v >= -1.0);
+}
+
+} // namespace
+
+Value exp(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTotalSimdCxUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::exp(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::exp(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::exp(in, out, n); },
+        [](keel::f64 v) { return keel::exp(v); },
+        [](const keel::c64 &c) { return keel::exp(c); },
+        mr);
+}
+
+Value expm1(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTotalUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
+        [](keel::f64 v) { return keel::expm1(v); },
+        [](const keel::c64 &c) { return keel::exp(c) - 1.0; },
+        mr);
+}
+
+Value log(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTryDomainUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log(in, out, n); },
+        inNonNegDomain,
+        [](keel::f64 v) { return keel::log(v); },
+        vmath_detail::logRealToComplex,
+        [](const keel::c64 &c) { return keel::log(c); },
+        mr);
+}
+
+Value log2(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTryDomainUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log2(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log2(in, out, n); },
+        inNonNegDomain,
+        [](keel::f64 v) { return keel::log2(v); },
+        vmath_detail::log2RealToComplex,
+        [](const keel::c64 &c) { return keel::log(c) / keel::log(2.0); },
+        mr);
+}
+
+Value log10(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTryDomainUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log10(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log10(in, out, n); },
+        inNonNegDomain,
+        [](keel::f64 v) { return keel::log10(v); },
+        vmath_detail::log10RealToComplex,
+        [](const keel::c64 &c) { return keel::log10(c); },
+        mr);
+}
+
+Value log1p(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTryDomainUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log1p(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log1p(in, out, n); },
+        inGeMinusOneDomain,
+        [](keel::f64 v) { return keel::log1p(v); },
+        vmath_detail::log1pRealToComplex,
+        [](const keel::c64 &c) { return keel::log(keel::c64(1.0, 0.0) + c); },
+        mr);
+}
+
+Value sqrt(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTryDomainUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_sqrt(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_sqrt(in, out, n); },
+        inNonNegDomain,
+        [](keel::f64 v) { return keel::sqrt(v); },
+        vmath_detail::sqrtRealToComplex,
+        [](const keel::c64 &c) { return keel::sqrt(c); },
+        mr);
+}
+
+Value cbrt(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchTotalUnary(
+        x, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::cbrt(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::cbrt(in, out, n); },
+        [](keel::f64 v) { return keel::cbrt(v); },
+        [](const keel::c64 &c) { return keel::pow(c, 1.0 / 3.0); },
+        mr);
+}
+
+Value pow2(const Value &y, Value *hint, keel::Allocator *mr)
+{
+    return vmath_detail::dispatchRealOnlyUnary(
+        y, hint,
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::exp2(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::exp2(in, out, n); },
+        [](keel::f64 v) { return keel::exp2(v); },
+        mr);
+}
+
+Value reallog(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    auto scalarOp = [](keel::f64 v) {
+        if (v < 0.0)
+            throw numkit::Error("reallog produced complex result — use log(...) instead");
+        return keel::log(v);
+    };
+    if (!x.isComplex()) {
+        if (x.type() == ValueType::SINGLE) {
+            if (x.numel() == 0)
+                return createLike(x, ValueType::SINGLE, mr);
+            Value r = vmath_detail::allocOrSteal(x, ValueType::SINGLE, hint, mr);
+            if (!keel::vmath::try_log(x.singleData(), r.singleDataMut(), r.numel()))
+                throw numkit::Error("reallog produced complex result — use log(...) instead");
+            return r;
+        }
+        if (x.type() == ValueType::DOUBLE && !x.isScalar()) {
+            if (x.numel() == 0)
+                return createLike(x, ValueType::DOUBLE, mr);
+            Value r = vmath_detail::allocOrSteal(x, ValueType::DOUBLE, hint, mr);
+            if (!keel::vmath::try_log(x.doubleData(), r.doubleDataMut(), r.numel()))
+                throw numkit::Error("reallog produced complex result — use log(...) instead");
+            return r;
+        }
+    }
+    return unaryDouble(x, scalarOp, mr);
+}
+
+Value realsqrt(const Value &x, Value *hint, keel::Allocator *mr)
+{
+    auto scalarOp = [](keel::f64 v) {
+        if (v < 0.0)
+            throw numkit::Error("realsqrt produced complex result — use sqrt(...) instead");
+        return keel::sqrt(v);
+    };
+    if (!x.isComplex()) {
+        if (x.type() == ValueType::SINGLE) {
+            if (x.numel() == 0)
+                return createLike(x, ValueType::SINGLE, mr);
+            Value r = vmath_detail::allocOrSteal(x, ValueType::SINGLE, hint, mr);
+            if (!keel::vmath::try_sqrt(x.singleData(), r.singleDataMut(), r.numel()))
+                throw numkit::Error("realsqrt produced complex result — use sqrt(...) instead");
+            return r;
+        }
+        if (x.type() == ValueType::DOUBLE && !x.isScalar()) {
+            if (x.numel() == 0)
+                return createLike(x, ValueType::DOUBLE, mr);
+            Value r = vmath_detail::allocOrSteal(x, ValueType::DOUBLE, hint, mr);
+            if (!keel::vmath::try_sqrt(x.doubleData(), r.doubleDataMut(), r.numel()))
+                throw numkit::Error("realsqrt produced complex result — use sqrt(...) instead");
+            return r;
+        }
+    }
+    return unaryDouble(x, scalarOp, mr);
+}
+
+#define NUMKIT_DEFINE_UNARY_FORWARDER(fn) \
+    Value fn(const Value &x, keel::Allocator *mr) { return fn(x, nullptr, mr); }
+
+NUMKIT_DEFINE_UNARY_FORWARDER(exp)
+NUMKIT_DEFINE_UNARY_FORWARDER(expm1)
+NUMKIT_DEFINE_UNARY_FORWARDER(log)
+NUMKIT_DEFINE_UNARY_FORWARDER(log2)
+NUMKIT_DEFINE_UNARY_FORWARDER(log10)
+NUMKIT_DEFINE_UNARY_FORWARDER(log1p)
+NUMKIT_DEFINE_UNARY_FORWARDER(sqrt)
+NUMKIT_DEFINE_UNARY_FORWARDER(cbrt)
+NUMKIT_DEFINE_UNARY_FORWARDER(pow2)
+NUMKIT_DEFINE_UNARY_FORWARDER(reallog)
+NUMKIT_DEFINE_UNARY_FORWARDER(realsqrt)
+
+#undef NUMKIT_DEFINE_UNARY_FORWARDER
 
 Value pow2(const Value &f, const Value &e, keel::Allocator *mr)
 {
@@ -31,19 +227,12 @@ Value nextpow2(const Value &n, keel::Allocator *mr)
         if (keel::is_nan(v)) return v;
         keel::f64 a = keel::abs(v);
         if (a <= 1.0) return 0.0;
-        keel::i32 exp_val;
+        keel::i32 exp_val = 0;
         keel::f64 frac = keel::frexp(a, &exp_val);
         if (frac == 0.5) return keel::as<keel::f64>(exp_val - 1);
         return keel::as<keel::f64>(exp_val);
     };
     return unaryDouble(n, nextPow2Scalar, mr);
-}
-
-Value cbrt(const Value &x, keel::Allocator *mr)
-{
-    if (x.isComplex())
-        return unaryComplex(x, [](const keel::c64 &c) { return keel::pow(c, 1.0 / 3.0); }, mr);
-    return unaryDouble(x, [](keel::f64 v) { return keel::cbrt(v); }, mr);
 }
 
 Value nthroot(const Value &x, const Value &n, keel::Allocator *mr)
@@ -61,6 +250,32 @@ Value nthroot(const Value &x, const Value &n, keel::Allocator *mr)
 
 Value pow(const Value &x, const Value &y, keel::Allocator *mr)
 {
+    if (!x.isComplex() && !y.isComplex()
+        && x.type() == ValueType::DOUBLE && y.type() == ValueType::DOUBLE
+        && !x.isEmpty() && !y.isEmpty()) {
+        const bool xs = x.isScalar();
+        const bool ys = y.isScalar();
+        if (xs && ys)
+            return Value::scalar(keel::pow(x.toScalar(), y.toScalar()), mr);
+        if (!xs && ys) {
+            const keel::f64 expVal = y.toScalar();
+            if (x.doubleData()[0] >= 0.0 || expVal == keel::floor(expVal)) {
+                Value r = createLikeUninit(x, ValueType::DOUBLE, mr);
+                keel::vmath::pow_scalar(x.doubleData(), expVal, r.doubleDataMut(), x.numel());
+                return r;
+            }
+        }
+        if (xs && !ys && x.toScalar() >= 0.0) {
+            Value r = createLikeUninit(y, ValueType::DOUBLE, mr);
+            keel::vmath::scalar_pow(x.toScalar(), y.doubleData(), r.doubleDataMut(), y.numel());
+            return r;
+        }
+        if (!xs && !ys && x.dims() == y.dims()) {
+            Value r = createLikeUninit(x, ValueType::DOUBLE, mr);
+            keel::vmath::pow(x.doubleData(), y.doubleData(), r.doubleDataMut(), x.numel());
+            return r;
+        }
+    }
     return elementwiseDouble(x, y, [](keel::f64 xx, keel::f64 yy) { return keel::pow(xx, yy); }, mr);
 }
 

@@ -1,17 +1,14 @@
 // nk/ops/kernels.cpp
 //
 // The public kernel facade (nk/ops/kernels.hpp) — thin forwarders to the
-// backend-split detail loops. The facade itself is allowed to reach into
-// detail; its callers are not. Keeping the forwarders in one base TU (always
-// compiled, no SIMD specialisation of its own) means the public symbol resolves
-// to whichever backend (Highway / portable) was linked, with no drift.
+// backend-split detail loops and keel::vmath.
 #include <keel/core.h>
 #include <keel/complex.h>
+#include <keel/vmath.h>
 #include <numkit/ops/kernels.hpp>
 
 #include <numkit/ops/blas3.hpp>              // ops::gemm (Highway complex GEMM)
 #include <numkit/ops/binary_ops.hpp>        // detail::matmulDoubleLoop / *Loop
-#include <numkit/ops/fused/fused_kernels.hpp>  // fusedTransAffine / TransAffineFn
 
 namespace numkit::ops {
 
@@ -50,27 +47,26 @@ void rdivideDouble(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel:
     detail::rdivideLoop(a, b, out, n);
 }
 
-// Transcendentals: forward to the SIMD fusedTransAffine (scale=1, offset=0).
-// The set is real-total (no complex-domain decline), so no pre-scan is needed.
-void sinDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Sin, out, n); }
-void cosDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Cos, out, n); }
-void tanDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Tan, out, n); }
-void atanDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Atan, out, n); }
-void sinhDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Sinh, out, n); }
-void coshDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Cosh, out, n); }
-void tanhDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Tanh, out, n); }
-void expDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Exp, out, n); }
-void asinhDouble(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Asinh, out, n); }
-void expm1Double(const keel::f64 *x, keel::f64 *out, keel::usize n)
-{ fusedTransAffine(x, 1.0, 0.0, TransAffineFn::Expm1, out, n); }
+void sinDouble  (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::sin(x, out, n); }
+void cosDouble  (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::cos(x, out, n); }
+void tanDouble  (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::tan(x, out, n); }
+void atanDouble (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::atan(x, out, n); }
+void sinhDouble (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::sinh(x, out, n); }
+void coshDouble (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::cosh(x, out, n); }
+void tanhDouble (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::tanh(x, out, n); }
+void expDouble  (const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::exp(x, out, n); }
+void asinhDouble(const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::asinh(x, out, n); }
+void expm1Double(const keel::f64 *x, keel::f64 *out, keel::usize n) { keel::vmath::expm1(x, out, n); }
+
+void sinSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::sin(x, out, n); }
+void cosSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::cos(x, out, n); }
+void tanSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::tan(x, out, n); }
+void atanSingle (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::atan(x, out, n); }
+void sinhSingle (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::sinh(x, out, n); }
+void coshSingle (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::cosh(x, out, n); }
+void tanhSingle (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::tanh(x, out, n); }
+void expSingle  (const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::exp(x, out, n); }
+void asinhSingle(const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::asinh(x, out, n); }
+void expm1Single(const keel::f32 *x, keel::f32 *out, keel::usize n) { keel::vmath::expm1(x, out, n); }
 
 } // namespace numkit::ops
