@@ -125,7 +125,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        4d7151744f7963edfaf5bb50a701efac344f769e
+        GIT_TAG        c99c177359405b4bd4e38f8e1329912c62353d0c
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -257,7 +257,7 @@ if(NOT TARGET stem::geom)
     FetchContent_Declare(
         stem_geom
         GIT_REPOSITORY https://github.com/stemcpp/geom.git
-        GIT_TAG        cfd0a531a8dffa83a4c41803cabbd46d7c345ed0
+        GIT_TAG        7c850b77885e66a33cbef4efa6110e1dd27b764c
     )
     FetchContent_MakeAvailable(stem_geom)
 endif()
@@ -295,7 +295,7 @@ if(NOT TARGET stem::ode)
     FetchContent_Declare(
         stem_ode
         GIT_REPOSITORY https://github.com/stemcpp/ode.git
-        GIT_TAG        917d594eed7319700adc458400642a4630f9237c
+        GIT_TAG        11d20aa899bd3609061c84a6b0ef843daa2618e7
     )
     FetchContent_MakeAvailable(stem_ode)
 endif()
@@ -314,7 +314,7 @@ if(NOT TARGET stem::quad)
     FetchContent_Declare(
         stem_quad
         GIT_REPOSITORY https://github.com/stemcpp/quad.git
-        GIT_TAG        bbad0e63934d1b6e0ed0ffb74dde6e34c1cc69a1
+        GIT_TAG        4c6ffb5f6a4fbdcdfa8b7376c2d9c8f3eb49911f
     )
     FetchContent_MakeAvailable(stem_quad)
 endif()
@@ -333,7 +333,7 @@ if(NOT TARGET stem::optim)
     FetchContent_Declare(
         stem_optim
         GIT_REPOSITORY https://github.com/stemcpp/optim.git
-        GIT_TAG        c6616e9049ad6ccadfab80b470ce514e0e0afdb9
+        GIT_TAG        82a4e1288507594becc32f1dcd7554241053a7f3
     )
     FetchContent_MakeAvailable(stem_optim)
 endif()
@@ -352,7 +352,7 @@ if(NOT TARGET stem::poly)
     FetchContent_Declare(
         stem_poly
         GIT_REPOSITORY https://github.com/stemcpp/poly.git
-        GIT_TAG        8c94cf7c32c53f30d18bbfb49c2897774c6d5833
+        GIT_TAG        a25a8631130f75514b731cdcf2adf3181bdec183
     )
     FetchContent_MakeAvailable(stem_poly)
 endif()
@@ -371,7 +371,7 @@ if(NOT TARGET stem::signal)
     FetchContent_Declare(
         stem_signal
         GIT_REPOSITORY https://github.com/stemcpp/signal.git
-        GIT_TAG        145fb8b1eb85b9455d043199bd548bb744e112bc
+        GIT_TAG        e3e08e2bbd2c9ef95da90afe8ea0f383ce7771e1
     )
     FetchContent_MakeAvailable(stem_signal)
 endif()
