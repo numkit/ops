@@ -219,7 +219,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        63e96657c3b42fdf6bf5d28f3722d5385985fe15
+        GIT_TAG        8dee4428f252dc52021aa20668e9e9e133cdc9be
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()
@@ -238,7 +238,7 @@ if(NOT TARGET stem::specfun)
     FetchContent_Declare(
         stem_specfun
         GIT_REPOSITORY https://github.com/stemcpp/specfun.git
-        GIT_TAG        f22a6db3f5f83a314e0b9c1f08f46e2207a024a5
+        GIT_TAG        c09606b5520125af3b6c417195054866c2cef30f
     )
     FetchContent_MakeAvailable(stem_specfun)
 endif()
