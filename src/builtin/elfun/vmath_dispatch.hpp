@@ -247,6 +247,20 @@ inline Value dispatchTryDomainUnary(const Value &x, Value *hint,
     return promoteRealArrayToComplex(x, realToCxFn, mr);
 }
 
+template <typename TryF32Fn, typename TryF64Fn, typename ComplexBatchFn, typename InDomFn,
+          typename ScalarF64Fn, typename RealToCxFn, typename ComplexScalarFn>
+inline Value dispatchTryDomainSimdCxUnary(const Value &x, Value *hint,
+                                          TryF32Fn tryF32, TryF64Fn tryF64,
+                                          ComplexBatchFn cxBatchFn,
+                                          InDomFn inDomScalar, ScalarF64Fn s64Fn,
+                                          RealToCxFn realToCxFn, ComplexScalarFn cxScalarFn,
+                                          keel::Allocator *mr)
+{
+    if (x.isComplex())
+        return dispatchComplexBatch(x, hint, cxBatchFn, cxScalarFn, mr);
+    return dispatchTryDomainUnary(x, hint, tryF32, tryF64, inDomScalar, s64Fn, realToCxFn, cxScalarFn, mr);
+}
+
 template <typename F32BinFn, typename F64BinFn, typename ScalarBinFn>
 inline Value dispatchRealBinarySameOrBroadcast(const Value &a, const Value &b,
                                                F32BinFn f32Bin, F64BinFn f64Bin,

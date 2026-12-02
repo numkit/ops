@@ -36,7 +36,7 @@ Value real(const Value &x, Value *hint, keel::Allocator *mr)
         return Value::scalar(x.toComplex().real(), mr);
     auto r = vmath_detail::allocOrSteal(x, ValueType::DOUBLE, hint, mr);
     if (r.numel() > 0)
-        ops::detail::complexRealLoop(x.complexData(), r.doubleDataMut(), r.numel());
+        keel::vmath::real(x.complexData(), r.doubleDataMut(), r.numel());
     return r;
 }
 
@@ -64,7 +64,7 @@ Value imag(const Value &x, Value *hint, keel::Allocator *mr)
         return Value::scalar(x.toComplex().imag(), mr);
     auto r = vmath_detail::allocOrSteal(x, ValueType::DOUBLE, hint, mr);
     if (r.numel() > 0)
-        ops::detail::complexImagLoop(x.complexData(), r.doubleDataMut(), r.numel());
+        keel::vmath::imag(x.complexData(), r.doubleDataMut(), r.numel());
     return r;
 }
 

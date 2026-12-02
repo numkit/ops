@@ -45,21 +45,31 @@ Value exp(const Value &x, Value *hint, keel::Allocator *mr)
 
 Value expm1(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTotalUnary(
+    return vmath_detail::dispatchTotalSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
         [](keel::f64 v) { return keel::expm1(v); },
-        [](const keel::c64 &c) { return keel::exp(c) - 1.0; },
+        [](const keel::c64 &c) {
+            if (c.im == 0.0)
+                return keel::c64(keel::expm1(c.re), c.im);
+            const keel::f64 er = keel::exp(c.re);
+            if (!keel::is_finite(er) || !keel::is_finite(c.im))
+                return keel::exp(c) - 1.0;
+            const keel::f64 sh = keel::sin(0.5 * c.im);
+            return keel::c64(keel::expm1(c.re) - 2.0 * er * sh * sh, er * keel::sin(c.im));
+        },
         mr);
 }
 
 Value log(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTryDomainUnary(
+    return vmath_detail::dispatchTryDomainSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::log(in, out, n); },
         inNonNegDomain,
         [](keel::f64 v) { return keel::log(v); },
         vmath_detail::logRealToComplex,
@@ -69,10 +79,11 @@ Value log(const Value &x, Value *hint, keel::Allocator *mr)
 
 Value log2(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTryDomainUnary(
+    return vmath_detail::dispatchTryDomainSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log2(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log2(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::log2(in, out, n); },
         inNonNegDomain,
         [](keel::f64 v) { return keel::log2(v); },
         vmath_detail::log2RealToComplex,
@@ -82,10 +93,11 @@ Value log2(const Value &x, Value *hint, keel::Allocator *mr)
 
 Value log10(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTryDomainUnary(
+    return vmath_detail::dispatchTryDomainSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log10(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log10(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::log10(in, out, n); },
         inNonNegDomain,
         [](keel::f64 v) { return keel::log10(v); },
         vmath_detail::log10RealToComplex,
@@ -95,23 +107,31 @@ Value log10(const Value &x, Value *hint, keel::Allocator *mr)
 
 Value log1p(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTryDomainUnary(
+    return vmath_detail::dispatchTryDomainSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_log1p(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_log1p(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::log1p(in, out, n); },
         inGeMinusOneDomain,
         [](keel::f64 v) { return keel::log1p(v); },
         vmath_detail::log1pRealToComplex,
-        [](const keel::c64 &c) { return keel::log(keel::c64(1.0, 0.0) + c); },
+        [](const keel::c64 &c) {
+            if (keel::abs(c.re) < 0.5 && keel::abs(c.im) < 0.5) {
+                return keel::c64(0.5 * keel::log1p(2.0 * c.re + (c.re * c.re + c.im * c.im)),
+                                 keel::atan2(c.im, 1.0 + c.re));
+            }
+            return keel::log(keel::c64(1.0, 0.0) + c);
+        },
         mr);
 }
 
 Value sqrt(const Value &x, Value *hint, keel::Allocator *mr)
 {
-    return vmath_detail::dispatchTryDomainUnary(
+    return vmath_detail::dispatchTryDomainSimdCxUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { return keel::vmath::try_sqrt(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { return keel::vmath::try_sqrt(in, out, n); },
+        [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::sqrt(in, out, n); },
         inNonNegDomain,
         [](keel::f64 v) { return keel::sqrt(v); },
         vmath_detail::sqrtRealToComplex,
