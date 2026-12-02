@@ -1,6 +1,6 @@
 // src/builtin/specfun/special.cpp
 //
-// Special functions — Value adapters delegating to keel::specfun (<keel/specfun.h>),
+// Special functions — Value adapters delegating to stem::specfun (<stem/specfun.h>),
 // including SIMD/parallel batch paths for erf, erfc, erfcx, gamma, and gammaln.
 
 #include <keel/arena.h>
@@ -10,7 +10,7 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
-#include <keel/specfun.h>
+#include <stem/specfun.h>
 #include <numkit/builtin/specfun.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/value/error.hpp>
@@ -27,9 +27,9 @@ Value gamma(const Value &x, Value *hint, keel::Allocator *mr)
 {
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
-        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::gamma(in, out, n); },
-        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::gamma(in, out, n); },
-        [](keel::f64 v) { return keel::specfun::gamma(v); },
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { stem::specfun::gamma(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { stem::specfun::gamma(in, out, n); },
+        [](keel::f64 v) { return stem::specfun::gamma(v); },
         mr);
 }
 
@@ -37,9 +37,9 @@ Value gammaln(const Value &x, Value *hint, keel::Allocator *mr)
 {
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
-        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::gammaln(in, out, n); },
-        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::gammaln(in, out, n); },
-        [](keel::f64 v) { return keel::specfun::gammaln(v); },
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { stem::specfun::gammaln(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { stem::specfun::gammaln(in, out, n); },
+        [](keel::f64 v) { return stem::specfun::gammaln(v); },
         mr);
 }
 
@@ -47,9 +47,9 @@ Value erf(const Value &x, Value *hint, keel::Allocator *mr)
 {
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
-        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erf(in, out, n); },
-        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erf(in, out, n); },
-        [](keel::f64 v) { return keel::specfun::erf(v); },
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { stem::specfun::erf(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { stem::specfun::erf(in, out, n); },
+        [](keel::f64 v) { return stem::specfun::erf(v); },
         mr);
 }
 
@@ -57,9 +57,9 @@ Value erfc(const Value &x, Value *hint, keel::Allocator *mr)
 {
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
-        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erfc(in, out, n); },
-        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erfc(in, out, n); },
-        [](keel::f64 v) { return keel::specfun::erfc(v); },
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { stem::specfun::erfc(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { stem::specfun::erfc(in, out, n); },
+        [](keel::f64 v) { return stem::specfun::erfc(v); },
         mr);
 }
 
@@ -67,9 +67,9 @@ Value erfcx(const Value &x, Value *hint, keel::Allocator *mr)
 {
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
-        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::specfun::erfcx(in, out, n); },
-        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::specfun::erfcx(in, out, n); },
-        [](keel::f64 v) { return keel::specfun::erfcx(v); },
+        [](const keel::f32 *in, keel::f32 *out, keel::usize n) { stem::specfun::erfcx(in, out, n); },
+        [](const keel::f64 *in, keel::f64 *out, keel::usize n) { stem::specfun::erfcx(in, out, n); },
+        [](keel::f64 v) { return stem::specfun::erfcx(v); },
         mr);
 }
 
@@ -81,43 +81,43 @@ Value erfcx  (const Value &x, keel::Allocator *mr) { return erfcx  (x, nullptr, 
 
 Value erfinv(const Value &x, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::erfinv(v); }, mr);
+    return unaryDouble(x, [](keel::f64 v) { return stem::specfun::erfinv(v); }, mr);
 }
 
 Value erfcinv(const Value &x, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::erfcinv(v); }, mr);
+    return unaryDouble(x, [](keel::f64 v) { return stem::specfun::erfcinv(v); }, mr);
 }
 
 Value beta(const Value &z, const Value &w, keel::Allocator *mr)
 {
-    return elementwiseDouble(z, w, [](keel::f64 zz, keel::f64 ww) { return keel::specfun::beta(zz, ww); }, mr);
+    return elementwiseDouble(z, w, [](keel::f64 zz, keel::f64 ww) { return stem::specfun::beta(zz, ww); }, mr);
 }
 
 Value betaln(const Value &z, const Value &w, keel::Allocator *mr)
 {
-    return elementwiseDouble(z, w, [](keel::f64 zz, keel::f64 ww) { return keel::specfun::betaln(zz, ww); }, mr);
+    return elementwiseDouble(z, w, [](keel::f64 zz, keel::f64 ww) { return stem::specfun::betaln(zz, ww); }, mr);
 }
 
 Value expint(const Value &x, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::expint(v); }, mr);
+    return unaryDouble(x, [](keel::f64 v) { return stem::specfun::expint(v); }, mr);
 }
 
 Value psi(const Value &x, keel::Allocator *mr)
 {
-    return unaryDouble(x, [](keel::f64 v) { return keel::specfun::psi(v); }, mr);
+    return unaryDouble(x, [](keel::f64 v) { return stem::specfun::psi(v); }, mr);
 }
 
 Value gammainc(const Value &x, const Value &a, keel::Allocator *mr)
 {
-    return elementwiseDouble(x, a, [](keel::f64 xx, keel::f64 aa) { return keel::specfun::gammainc(xx, aa); }, mr);
+    return elementwiseDouble(x, a, [](keel::f64 xx, keel::f64 aa) { return stem::specfun::gammainc(xx, aa); }, mr);
 }
 
 Value betainc(const Value &x, const Value &a, const Value &b, keel::Allocator *mr)
 {
     if (x.isScalar() && a.isScalar() && b.isScalar()) {
-        return Value::scalar(keel::specfun::betainc(x.toScalar(), a.toScalar(), b.toScalar()), mr);
+        return Value::scalar(stem::specfun::betainc(x.toScalar(), a.toScalar(), b.toScalar()), mr);
     }
     const keel::usize nx = x.numel(), na = a.numel(), nb = b.numel();
     const keel::usize n = keel::max({nx, na, nb});
@@ -131,7 +131,7 @@ Value betainc(const Value &x, const Value &a, const Value &b, keel::Allocator *m
         const keel::f64 xi = (nx == 1) ? x.toScalar() : x.doubleData()[i];
         const keel::f64 ai = (na == 1) ? a.toScalar() : a.doubleData()[i];
         const keel::f64 bi = (nb == 1) ? b.toScalar() : b.doubleData()[i];
-        r.doubleDataMut()[i] = keel::specfun::betainc(xi, ai, bi);
+        r.doubleDataMut()[i] = stem::specfun::betainc(xi, ai, bi);
     }
     return r;
 }
@@ -146,7 +146,7 @@ Value legendre(keel::i32 n, const Value &x, keel::Allocator *mr)
     auto r = Value::matrix(rows, L, ValueType::DOUBLE, mr);
     keel::f64 *dst = r.doubleDataMut();
     for (keel::usize k = 0; k < L; ++k) {
-        (void)keel::specfun::legendre(keel::as<keel::i32>(n), x.elemAsDouble(k),
+        (void)stem::specfun::legendre(keel::as<keel::i32>(n), x.elemAsDouble(k),
                        keel::MutArrayRef<keel::f64>(dst + k * rows, rows));
     }
     return r;
@@ -154,22 +154,22 @@ Value legendre(keel::i32 n, const Value &x, keel::Allocator *mr)
 
 Value besselj(const Value &nu, const Value &x, keel::Allocator *mr)
 {
-    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return keel::specfun::besselj(n, xx); }, mr);
+    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return stem::specfun::besselj(n, xx); }, mr);
 }
 
 Value bessely(const Value &nu, const Value &x, keel::Allocator *mr)
 {
-    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return keel::specfun::bessely(n, xx); }, mr);
+    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return stem::specfun::bessely(n, xx); }, mr);
 }
 
 Value besseli(const Value &nu, const Value &x, keel::Allocator *mr)
 {
-    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return keel::specfun::besseli(n, xx); }, mr);
+    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return stem::specfun::besseli(n, xx); }, mr);
 }
 
 Value besselk(const Value &nu, const Value &x, keel::Allocator *mr)
 {
-    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return keel::specfun::besselk(n, xx); }, mr);
+    return elementwiseDouble(nu, x, [](keel::f64 n, keel::f64 xx) { return stem::specfun::besselk(n, xx); }, mr);
 }
 
 Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
@@ -177,12 +177,12 @@ Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
     if (k != 1 && k != 2) {
         throw Error("besselh: k must be 1 or 2", 0, 0, "besselh", "", "numkit:besselh:badK");
     }
-    const keel::specfun::HankelKind hk = (k == 1)
-        ? keel::specfun::HankelKind::First
-        : keel::specfun::HankelKind::Second;
+    const stem::specfun::HankelKind hk = (k == 1)
+        ? stem::specfun::HankelKind::First
+        : stem::specfun::HankelKind::Second;
     if (nu.isScalar() && x.isScalar()) {
         return Value::complexScalar(
-            keel::specfun::besselh(nu.toScalar(), x.toScalar(), hk), mr);
+            stem::specfun::besselh(nu.toScalar(), x.toScalar(), hk), mr);
     }
     const Value &shape = !nu.isScalar() ? nu : x;
     auto r = createLike(shape, ValueType::COMPLEX, mr);
@@ -191,7 +191,7 @@ Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
     for (keel::usize i = 0; i < N; ++i) {
         const keel::f64 n = nu.isScalar() ? nu.toScalar() : nu.doubleData()[i];
         const keel::f64 xx = x.isScalar() ? x.toScalar() : x.doubleData()[i];
-        dst[i] = keel::specfun::besselh(n, xx, hk);
+        dst[i] = stem::specfun::besselh(n, xx, hk);
     }
     return r;
 }
@@ -199,14 +199,14 @@ Value besselh(const Value &nu, keel::i32 k, const Value &x, keel::Allocator *mr)
 EllipKE ellipke(const Value &m, keel::Allocator *mr)
 {
     if (m.isScalar()) {
-        const keel::specfun::EllipKE ke = keel::specfun::ellipke(m.toScalar());
+        const stem::specfun::EllipKE ke = stem::specfun::ellipke(m.toScalar());
         return {Value::scalar(ke.k, mr), Value::scalar(ke.e, mr)};
     }
     auto K = createLike(m, ValueType::DOUBLE, mr);
     auto E = createLike(m, ValueType::DOUBLE, mr);
     const keel::usize n = m.numel();
     for (keel::usize i = 0; i < n; ++i) {
-        const keel::specfun::EllipKE ke = keel::specfun::ellipke(m.doubleData()[i]);
+        const stem::specfun::EllipKE ke = stem::specfun::ellipke(m.doubleData()[i]);
         K.doubleDataMut()[i] = ke.k;
         E.doubleDataMut()[i] = ke.e;
     }
@@ -219,15 +219,15 @@ Value airy(keel::i32 k, const Value &x, keel::Allocator *mr)
         throw Error(keel::format("airy: kind k must be 0..3 (got {})", k),
                     0, 0, "airy", "", "numkit:airy:badK");
     }
-    keel::specfun::AiryKind ak = keel::specfun::AiryKind::Ai;
+    stem::specfun::AiryKind ak = stem::specfun::AiryKind::Ai;
     switch (k) {
-        case 0: ak = keel::specfun::AiryKind::Ai; break;
-        case 1: ak = keel::specfun::AiryKind::AiPrime; break;
-        case 2: ak = keel::specfun::AiryKind::Bi; break;
-        case 3: ak = keel::specfun::AiryKind::BiPrime; break;
+        case 0: ak = stem::specfun::AiryKind::Ai; break;
+        case 1: ak = stem::specfun::AiryKind::AiPrime; break;
+        case 2: ak = stem::specfun::AiryKind::Bi; break;
+        case 3: ak = stem::specfun::AiryKind::BiPrime; break;
         default: break;
     }
-    return unaryDouble(x, [ak](keel::f64 v) { return keel::specfun::airy(v, ak); }, mr);
+    return unaryDouble(x, [ak](keel::f64 v) { return stem::specfun::airy(v, ak); }, mr);
 }
 
 Value airy(const Value &z, keel::Allocator *mr)
@@ -238,13 +238,13 @@ Value airy(const Value &z, keel::Allocator *mr)
 Value gammaincinv(const Value &P, const Value &a, keel::Allocator *mr)
 {
     return elementwiseDouble(
-        P, a, [](keel::f64 pp, keel::f64 aa) { return keel::specfun::gammaincinv(pp, aa); }, mr);
+        P, a, [](keel::f64 pp, keel::f64 aa) { return stem::specfun::gammaincinv(pp, aa); }, mr);
 }
 
 Value betaincinv(const Value &P, const Value &a, const Value &b, keel::Allocator *mr)
 {
     if (P.isScalar() && a.isScalar() && b.isScalar()) {
-        return Value::scalar(keel::specfun::betaincinv(P.toScalar(), a.toScalar(), b.toScalar()), mr);
+        return Value::scalar(stem::specfun::betaincinv(P.toScalar(), a.toScalar(), b.toScalar()), mr);
     }
     const keel::usize np = P.numel(), na = a.numel(), nb = b.numel();
     const keel::usize n = keel::max({np, na, nb});
@@ -258,7 +258,7 @@ Value betaincinv(const Value &P, const Value &a, const Value &b, keel::Allocator
         const keel::f64 pi = (np == 1) ? P.toScalar() : P.doubleData()[i];
         const keel::f64 ai = (na == 1) ? a.toScalar() : a.doubleData()[i];
         const keel::f64 bi = (nb == 1) ? b.toScalar() : b.doubleData()[i];
-        r.doubleDataMut()[i] = keel::specfun::betaincinv(pi, ai, bi);
+        r.doubleDataMut()[i] = stem::specfun::betaincinv(pi, ai, bi);
     }
     return r;
 }
@@ -266,7 +266,7 @@ Value betaincinv(const Value &P, const Value &a, const Value &b, keel::Allocator
 EllipJ ellipj(const Value &u, const Value &m, keel::Allocator *mr)
 {
     if (u.isScalar() && m.isScalar()) {
-        const keel::specfun::EllipJ ej = keel::specfun::ellipj(u.toScalar(), m.toScalar());
+        const stem::specfun::EllipJ ej = stem::specfun::ellipj(u.toScalar(), m.toScalar());
         return {Value::scalar(ej.sn, mr), Value::scalar(ej.cn, mr), Value::scalar(ej.dn, mr)};
     }
     const keel::usize nu = u.numel(), nm = m.numel();
@@ -278,7 +278,7 @@ EllipJ ellipj(const Value &u, const Value &m, keel::Allocator *mr)
     for (keel::usize i = 0; i < n; ++i) {
         const keel::f64 ui = (nu == 1) ? u.toScalar() : u.doubleData()[i];
         const keel::f64 mi = (nm == 1) ? m.toScalar() : m.doubleData()[i];
-        const keel::specfun::EllipJ ej = keel::specfun::ellipj(ui, mi);
+        const stem::specfun::EllipJ ej = stem::specfun::ellipj(ui, mi);
         sn.doubleDataMut()[i] = ej.sn;
         cn.doubleDataMut()[i] = ej.cn;
         dn.doubleDataMut()[i] = ej.dn;
@@ -297,7 +297,7 @@ Value marcumq(const Value &a_v, const Value &b_v, keel::i32 m, keel::Allocator *
     for (keel::usize i = 0; i < N; ++i) {
         const keel::f64 a = a_v.elemAsDouble(Na > 1 ? i : 0);
         const keel::f64 b = b_v.elemAsDouble(Nb > 1 ? i : 0);
-        od[i] = keel::specfun::marcumq(a, b, keel::as<keel::i32>(m));
+        od[i] = stem::specfun::marcumq(a, b, keel::as<keel::i32>(m));
     }
     return out;
 }

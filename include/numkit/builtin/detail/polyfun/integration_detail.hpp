@@ -13,18 +13,18 @@
 #include <keel/memory.h>
 #include <keel/array.h>
 #include <keel/complex.h>
-#include <keel/quad.h>
+#include <stem/quad.h>
 #include <numkit/value/value.hpp>
 
 
 namespace numkit::builtin::detail {
 
 // 15-point Gauss-Kronrod nodes (symmetric about 0) and weights, plus the
-// embedded 7-point Gauss weights — re-exported from keel::quad so the
+// embedded 7-point Gauss weights — re-exported from stem::quad so the
 // __gk15_nodes primitive shares the single source of truth.
-using ::keel::quad::kKronrodX;
-using ::keel::quad::kKronrodW;
-using ::keel::quad::kGaussW;
+using ::stem::quad::kKronrodX;
+using ::stem::quad::kKronrodW;
+using ::stem::quad::kGaussW;
 
 // Copy any numeric/logical Value to a fresh DOUBLE Value (used by every
 // cumtrapz/trapz path that needs a real double buffer).

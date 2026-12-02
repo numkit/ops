@@ -12,7 +12,7 @@
 #include <keel/array.h>
 #include <keel/complex.h>
 #include <keel/math.h>
-#include <keel/signal.h>
+#include <stem/signal.h>
 #include <numkit/signal/convolution/convolution.hpp>
 
 #include <numkit/ops/conv.hpp>
@@ -188,7 +188,7 @@ deconv(const Value &bIn, const Value &aIn, keel::Allocator *mr)
 
     const keel::usize nb = b.numel(), na = a.numel();
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto res = keel::signal::deconv(
+    auto res = stem::signal::deconv(
         keel::ArrayRef<keel::f64>(b.doubleData(), nb),
         keel::ArrayRef<keel::f64>(a.doubleData(), na),
         scratch.allocator());
@@ -226,7 +226,7 @@ xcorr(const Value &xIn, const Value &yIn, keel::Allocator *mr)
         if (yIn.isComplex()) keel::copy_n(yIn.complexData(), ny, yc.data());
         else for (keel::usize i = 0; i < ny; ++i) yc[i] = keel::c64(yIn.elemAsDouble(i), 0.0);
 
-        (void)keel::signal::xcorr(
+        (void)stem::signal::xcorr(
             xc.as_ref(), yc.as_ref(),
             keel::MutArrayRef<keel::c64>(r.complexDataMut(), nc),
             keel::MutArrayRef<keel::f64>(lags.doubleDataMut(), nc),
@@ -245,7 +245,7 @@ xcorr(const Value &xIn, const Value &yIn, keel::Allocator *mr)
                     : Value::matrix(1, nc, ValueType::DOUBLE, mr);
     auto lags = Value::matrix(1, nc, ValueType::DOUBLE, mr);
     if (nc > 0) {
-        (void)keel::signal::xcorr(
+        (void)stem::signal::xcorr(
             keel::ArrayRef<keel::f64>(x.doubleData(), nx),
             keel::ArrayRef<keel::f64>(y.doubleData(), ny),
             keel::MutArrayRef<keel::f64>(r.doubleDataMut(), nc),
@@ -259,27 +259,27 @@ keel::Tuple<Value, Value>
 xcov(const Value &x, const Value &y, keel::i32 maxlag,
      keel::StringRef scaleopt, keel::Allocator *mr)
 {
-    keel::signal::XcorrScale sc = keel::signal::XcorrScale::None;
+    stem::signal::XcorrScale sc = stem::signal::XcorrScale::None;
     if (scaleopt.equals_ignore_ascii_case("biased")) {
-        sc = keel::signal::XcorrScale::Biased;
+        sc = stem::signal::XcorrScale::Biased;
     } else if (scaleopt.equals_ignore_ascii_case("unbiased")) {
-        sc = keel::signal::XcorrScale::Unbiased;
+        sc = stem::signal::XcorrScale::Unbiased;
     } else if (scaleopt.equals_ignore_ascii_case("coeff") ||
                scaleopt.equals_ignore_ascii_case("normalized")) {
-        sc = keel::signal::XcorrScale::Coeff;
+        sc = stem::signal::XcorrScale::Coeff;
     } else if (!(scaleopt.empty() || scaleopt.equals_ignore_ascii_case("none"))) {
         throw Error("xcov: scaleopt must be 'none', 'biased', 'unbiased', or 'coeff'",
                      0, 0, "xcov", "", "numkit:xcov:badScaleopt");
     }
 
-    const keel::usize outLen = keel::signal::xcov_length(x.numel(), y.numel(), maxlag);
+    const keel::usize outLen = stem::signal::xcov_length(x.numel(), y.numel(), maxlag);
     const bool colOut = (x.dims().rows() > 1 && x.dims().cols() == 1) && (maxlag < 0);
     Value cv = colOut ? Value::matrix(outLen, 1, ValueType::DOUBLE, mr)
                       : Value::matrix(1, outLen, ValueType::DOUBLE, mr);
     Value lv = Value::matrix(1, outLen, ValueType::DOUBLE, mr);
     if (outLen > 0) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
-        (void)keel::signal::xcov(
+        (void)stem::signal::xcov(
             keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
             keel::ArrayRef<keel::f64>(y.doubleData(), y.numel()),
             maxlag, sc,

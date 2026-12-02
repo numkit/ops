@@ -6,7 +6,7 @@
 #include <keel/memory.h>
 #include <keel/arena.h>
 #include <keel/array.h>
-#include <keel/specfun.h>
+#include <stem/specfun.h>
 #include <numkit/builtin/specfun.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
@@ -28,7 +28,7 @@ Value primes(keel::f64 n, keel::Allocator *mr)
         return Value::matrix(1, 0, ValueType::DOUBLE, mr);
     const keel::u64 N = keel::as<keel::u64>(keel::floor(n));
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::u64> ps = keel::specfun::primes_up_to(N, scratch.allocator());
+    keel::Array<keel::u64> ps = stem::specfun::primes_up_to(N, scratch.allocator());
 
     auto out = Value::matrix(1, ps.size(), ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
@@ -47,7 +47,7 @@ Value isprime(const Value &x, keel::Allocator *mr)
     const keel::usize N = x.numel();
     for (keel::usize i = 0; i < N; ++i) {
         keel::u64 u = 0;
-        dst[i] = (isExactNonnegInt(x.elemAsDouble(i), u) && keel::specfun::is_prime_u64(u)) ? 1 : 0;
+        dst[i] = (isExactNonnegInt(x.elemAsDouble(i), u) && stem::specfun::is_prime_u64(u)) ? 1 : 0;
     }
     return out;
 }
@@ -63,7 +63,7 @@ Value factor(keel::f64 n, keel::Allocator *mr)
     if (u == 1)
         return Value::scalar(1.0, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto factorsRes = keel::specfun::factor_u64(u, scratch.allocator());
+    auto factorsRes = stem::specfun::factor_u64(u, scratch.allocator());
     const auto &factors = *factorsRes;
 
     auto out = Value::matrix(1, factors.size(), ValueType::DOUBLE, mr);
@@ -142,7 +142,7 @@ Value nchoosek(keel::f64 n, keel::f64 k, keel::Allocator *mr)
         throw Error("nchoosek: k must satisfy 0 ≤ k ≤ n",
                      0, 0, "nchoosek", "", "numkit:nchoosek:kTooLarge");
 
-    return Value::scalar(keel::specfun::nchoosek(keel::as<keel::u64>(n), keel::as<keel::u64>(k)), mr);
+    return Value::scalar(stem::specfun::nchoosek(keel::as<keel::u64>(n), keel::as<keel::u64>(k)), mr);
 }
 
 // nchoosek(v, k) where v is a vector: all k-combinations of the elements of v,

@@ -1,6 +1,6 @@
 // src/builtin/elfun/vmath_dispatch.hpp
 //
-// Shared Value <-> keel::vmath / keel::specfun dispatch helpers for numkit/ops:
+// Shared Value <-> keel::vmath / stem::specfun dispatch helpers for numkit/ops:
 //   - Zero-memset uninitialized output allocation (`createLikeUninit`) + buffer
 //     stealing from `hint` across DOUBLE, SINGLE, and COMPLEX.
 //   - Native f32, f64, and c64 SIMD + parallel execution via keel::vmath.

@@ -8,7 +8,7 @@
 #include <keel/array.h>
 #include <keel/complex.h>
 #include <keel/math.h>
-#include <keel/signal.h>
+#include <stem/signal.h>
 #include <numkit/signal/digital_filtering/filter.hpp>
 
 #include <numkit/value/value.hpp>
@@ -300,7 +300,7 @@ Value filtfilt(const Value &b, const Value &a, const Value &x, keel::Allocator *
 
     auto r = createLike(x, ValueType::DOUBLE, mr);
     if (nx == 0) return r;
-    const keel::Error err = keel::signal::filtfilt(
+    const keel::Error err = stem::signal::filtfilt(
         keel::ArrayRef<keel::f64>(bd, nb), keel::ArrayRef<keel::f64>(ad, na),
         keel::ArrayRef<keel::f64>(xd, nx), keel::MutArrayRef<keel::f64>(r.doubleDataMut(), nx), mr);
     if (err.code == keel::ErrorCode::Singular)

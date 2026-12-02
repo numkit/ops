@@ -18,7 +18,7 @@
 #include "../signal_detail.hpp"
 
 #include "keel/fft.h"
-#include "keel/signal.h"
+#include "stem/signal.h"
 
 namespace numkit::signal {
 
@@ -320,7 +320,7 @@ static Value cztVector(const keel::c64 *xData, keel::usize N, keel::i32 m, keel:
     if (m <= 0 || N == 0) return Value::complexMatrix(0, 0, mr);
     const keel::usize M = keel::as<keel::usize>(m);
     Value Y = Value::complexMatrix(1, M, mr);
-    (void)keel::signal::czt(keel::ArrayRef<keel::c64>(xData, N), M, w, a,
+    (void)stem::signal::czt(keel::ArrayRef<keel::c64>(xData, N), M, w, a,
                             keel::MutArrayRef<keel::c64>(Y.complexDataMut(), M), mr);
     return Y;
 }

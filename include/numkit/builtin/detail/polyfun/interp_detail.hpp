@@ -1,6 +1,6 @@
 // toolboxes/.../interp_detail.hpp — private compute/register substrate (anon-in-
 // header, internal linkage per TU) shared by interp.cpp + interp_reg.cpp.
-// Thin Value adapters delegating to keel::interp (<keel/interp.h>).
+// Thin Value adapters delegating to stem::interp (<stem/interp.h>).
 #pragma once
 
 #include <keel/arena.h>
@@ -9,7 +9,7 @@
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/format.h>
-#include <keel/interp.h>
+#include <stem/interp.h>
 #include <keel/math.h>
 #include <keel/memory.h>
 #include <keel/ref.h>
@@ -26,9 +26,9 @@ namespace {
                                  const keel::f64 *xq, keel::usize nq, keel::Allocator *mr)
 {
     keel::Array<keel::f64> yq(nq, mr);
-    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Spline,
-                                            keel::interp::ExtrapMode::Default, 0.0};
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
+    const stem::interp::Interp1Options opts{stem::interp::Interp1Method::Spline,
+                                            stem::interp::ExtrapMode::Default, 0.0};
+    (void)stem::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -36,9 +36,9 @@ namespace {
                                 const keel::f64 *xq, keel::usize nq, keel::Allocator *mr)
 {
     keel::Array<keel::f64> yq(nq, mr);
-    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Pchip,
-                                            keel::interp::ExtrapMode::Default, 0.0};
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
+    const stem::interp::Interp1Options opts{stem::interp::Interp1Method::Pchip,
+                                            stem::interp::ExtrapMode::Default, 0.0};
+    (void)stem::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -49,9 +49,9 @@ namespace {
         throw Error("makima: need at least 2 data points",
                      0, 0, "makima", "", "numkit:makima:tooFewPoints");
     keel::Array<keel::f64> yq(nq, mr);
-    const keel::interp::Interp1Options opts{keel::interp::Interp1Method::Makima,
-                                            keel::interp::ExtrapMode::Default, 0.0};
-    (void)keel::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
+    const stem::interp::Interp1Options opts{stem::interp::Interp1Method::Makima,
+                                            stem::interp::ExtrapMode::Default, 0.0};
+    (void)stem::interp::interp1({x, n}, {y, n}, {xq, nq}, opts, {yq.data(), nq}, mr);
     return yq;
 }
 
@@ -67,28 +67,28 @@ Value packInterpResult(const keel::f64 *yq, keel::usize nq, const Value &xq, kee
 
 enum class Interp1Extrap { Default, Method, Const };
 
-keel::interp::Interp1Method parseInterp1Method(keel::StringRef method)
+stem::interp::Interp1Method parseInterp1Method(keel::StringRef method)
 {
-    if (method == "linear")   return keel::interp::Interp1Method::Linear;
-    if (method == "nearest")  return keel::interp::Interp1Method::Nearest;
-    if (method == "previous") return keel::interp::Interp1Method::Previous;
-    if (method == "next")     return keel::interp::Interp1Method::Next;
-    if (method == "spline")   return keel::interp::Interp1Method::Spline;
-    if (method == "pchip")    return keel::interp::Interp1Method::Pchip;
-    if (method == "makima")   return keel::interp::Interp1Method::Makima;
-    if (method == "cubic" || method == "v5cubic") return keel::interp::Interp1Method::Cubic;
+    if (method == "linear")   return stem::interp::Interp1Method::Linear;
+    if (method == "nearest")  return stem::interp::Interp1Method::Nearest;
+    if (method == "previous") return stem::interp::Interp1Method::Previous;
+    if (method == "next")     return stem::interp::Interp1Method::Next;
+    if (method == "spline")   return stem::interp::Interp1Method::Spline;
+    if (method == "pchip")    return stem::interp::Interp1Method::Pchip;
+    if (method == "makima")   return stem::interp::Interp1Method::Makima;
+    if (method == "cubic" || method == "v5cubic") return stem::interp::Interp1Method::Cubic;
     throw Error(keel::format("interp1: unknown method '{}'", method),
                  0, 0, "interp1", "", "numkit:interp1:badMethod");
 }
 
-keel::interp::ExtrapMode toKeelExtrap(Interp1Extrap mode) noexcept
+stem::interp::ExtrapMode toKeelExtrap(Interp1Extrap mode) noexcept
 {
     switch (mode) {
-    case Interp1Extrap::Default: return keel::interp::ExtrapMode::Default;
-    case Interp1Extrap::Method:  return keel::interp::ExtrapMode::Method;
-    case Interp1Extrap::Const:   return keel::interp::ExtrapMode::Constant;
+    case Interp1Extrap::Default: return stem::interp::ExtrapMode::Default;
+    case Interp1Extrap::Method:  return stem::interp::ExtrapMode::Method;
+    case Interp1Extrap::Const:   return stem::interp::ExtrapMode::Constant;
     }
-    return keel::interp::ExtrapMode::Default;
+    return stem::interp::ExtrapMode::Default;
 }
 
 Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
@@ -120,9 +120,9 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
         return out;
     }
 
-    const keel::interp::Interp1Method km = parseInterp1Method(method);
-    const keel::interp::ExtrapMode ke = toKeelExtrap(mode);
-    const keel::interp::Interp1Options opts{km, ke, fill};
+    const stem::interp::Interp1Method km = parseInterp1Method(method);
+    const stem::interp::ExtrapMode ke = toKeelExtrap(mode);
+    const stem::interp::Interp1Options opts{km, ke, fill};
     const keel::f64 *xd = x.doubleData();
     const keel::f64 *xqd = xq.doubleData();
 
@@ -134,7 +134,7 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
             throw Error("interp1: x and y must have same length",
                          0, 0, "interp1", "", "numkit:interp1:lengthMismatch");
         keel::Array<keel::f64> yq(nq, scratch.allocator());
-        (void)keel::interp::interp1({xd, n}, {y.doubleData(), n}, {xqd, nq}, opts,
+        (void)stem::interp::interp1({xd, n}, {y.doubleData(), n}, {xqd, nq}, opts,
                             {yq.data(), nq}, scratch.allocator());
         return packInterpResult(yq.data(), yq.size(), xq, mr);
     }
@@ -152,18 +152,18 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
     auto out = Value::matrix(nq, yc, ValueType::DOUBLE, mr);
     keel::f64 *od = out.doubleDataMut();
     for (keel::usize j = 0; j < yc; ++j) {
-        (void)keel::interp::interp1({xd, n}, {yd + j * yr, n}, {xqd, nq}, opts,
+        (void)stem::interp::interp1({xd, n}, {yd + j * yr, n}, {xqd, nq}, opts,
                             {od + j * nq, nq}, scratch.allocator());
     }
     return out;
 }
 
-keel::interp::Interp2Method parseInterp2Method(keel::StringRef m, bool allowSeparable = false)
+stem::interp::Interp2Method parseInterp2Method(keel::StringRef m, bool allowSeparable = false)
 {
-    if (m.empty() || m.equals_ignore_ascii_case("linear"))  return keel::interp::Interp2Method::Linear;
-    if (m.equals_ignore_ascii_case("nearest"))              return keel::interp::Interp2Method::Nearest;
-    if (m.equals_ignore_ascii_case("cubic"))                return keel::interp::Interp2Method::Cubic;
-    if (allowSeparable && m.equals_ignore_ascii_case("spline")) return keel::interp::Interp2Method::Spline;
+    if (m.empty() || m.equals_ignore_ascii_case("linear"))  return stem::interp::Interp2Method::Linear;
+    if (m.equals_ignore_ascii_case("nearest"))              return stem::interp::Interp2Method::Nearest;
+    if (m.equals_ignore_ascii_case("cubic"))                return stem::interp::Interp2Method::Cubic;
+    if (allowSeparable && m.equals_ignore_ascii_case("spline")) return stem::interp::Interp2Method::Spline;
     if (m.equals_ignore_ascii_case("spline") || m.equals_ignore_ascii_case("pchip") ||
         m.equals_ignore_ascii_case("makima"))
         throw Error(keel::format("interp2: '{}' method not yet supported (linear / nearest / cubic / spline available)", m),
@@ -172,10 +172,10 @@ keel::interp::Interp2Method parseInterp2Method(keel::StringRef m, bool allowSepa
                  0, 0, "interp2", "", "numkit:interp2:badMethod");
 }
 
-keel::interp::Interp3Method parseInterp3Method(keel::StringRef m)
+stem::interp::Interp3Method parseInterp3Method(keel::StringRef m)
 {
-    if (m.empty() || m.equals_ignore_ascii_case("linear"))  return keel::interp::Interp3Method::Linear;
-    if (m.equals_ignore_ascii_case("nearest"))              return keel::interp::Interp3Method::Nearest;
+    if (m.empty() || m.equals_ignore_ascii_case("linear"))  return stem::interp::Interp3Method::Linear;
+    if (m.equals_ignore_ascii_case("nearest"))              return stem::interp::Interp3Method::Nearest;
     if (m.equals_ignore_ascii_case("cubic") || m.equals_ignore_ascii_case("spline") ||
         m.equals_ignore_ascii_case("pchip") || m.equals_ignore_ascii_case("makima"))
         throw Error(keel::format("interp3: '{}' method not yet supported (linear / nearest available)", m),
@@ -186,7 +186,7 @@ keel::interp::Interp3Method parseInterp3Method(keel::StringRef m)
 
 void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *axis)
 {
-    if (!keel::interp::is_strictly_increasing({g, n}))
+    if (!stem::interp::is_strictly_increasing({g, n}))
         throw Error(keel::format("interp2: {} must be strictly increasing", axis),
                      0, 0, "interp2", "", "numkit:interp2:notMonotonic");
 }
@@ -257,12 +257,12 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
     validateMonotonicAscending(xGrid, C, "X");
     validateMonotonicAscending(yGrid, R, "Y");
 
-    const keel::interp::Interp2Method m = parseInterp2Method(method, /*allowSeparable=*/true);
-    if (m == keel::interp::Interp2Method::Cubic) {
+    const stem::interp::Interp2Method m = parseInterp2Method(method, /*allowSeparable=*/true);
+    if (m == stem::interp::Interp2Method::Cubic) {
         if (R < 3 || C < 3)
             throw Error("interp2: 'cubic' requires at least 3 points in each dimension",
                          0, 0, "interp2", "", "numkit:interp2:cubicSize");
-        if (!keel::interp::is_uniform_grid({xGrid, C}) || !keel::interp::is_uniform_grid({yGrid, R}))
+        if (!stem::interp::is_uniform_grid({xGrid, C}) || !stem::interp::is_uniform_grid({yGrid, R}))
             throw Error("interp2: 'cubic' requires a uniformly-spaced grid",
                          0, 0, "interp2", "", "numkit:interp2:cubicNonUniform");
     }
@@ -290,7 +290,7 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
             yqv[i] = Yq.isScalar() ? Yq.elemAsDouble(0) : Yq.elemAsDouble(i);
         }
         auto out = Value::matrix(shapeRef.dims().rows(), shapeRef.dims().cols(), ValueType::DOUBLE, mr);
-        (void)keel::interp::interp2_pointwise(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
+        (void)stem::interp::interp2_pointwise(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
                                       {xGrid, C}, {yGrid, R},
                                       xqv.as_ref(), yqv.as_ref(), m,
                                       {out.doubleDataMut(), nq}, scratch.allocator());
@@ -307,7 +307,7 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
         for (keel::usize j = 0; j < nx; ++j) xqv[j] = Xq.elemAsDouble(j);
         for (keel::usize i = 0; i < ny; ++i) yqv[i] = Yq.elemAsDouble(i);
         auto out = Value::matrix(ny, nx, ValueType::DOUBLE, mr);
-        (void)keel::interp::interp2_grid(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
+        (void)stem::interp::interp2_grid(keel::MatRef<keel::f64>(Vd.as_ref(), R, C),
                                  {xGrid, C}, {yGrid, R},
                                  xqv.as_ref(), yqv.as_ref(), m,
                                  keel::MutMatRef<keel::f64>({out.doubleDataMut(), nx * ny}, ny, nx),
@@ -344,7 +344,7 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
     validateMonotonicAscending(yGrid, R, "Y");
     validateMonotonicAscending(zGrid, P, "Z");
 
-    const keel::interp::Interp3Method m = parseInterp3Method(method);
+    const stem::interp::Interp3Method m = parseInterp3Method(method);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Array<keel::f64> Vd(R * C * P, scratch.allocator());
     if (V.type() == ValueType::DOUBLE)
@@ -363,7 +363,7 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
         zqv[i] = Zq.elemAsDouble(i);
     }
     auto out = Value::matrix(qd.rows(), qd.cols(), ValueType::DOUBLE, mr);
-    (void)keel::interp::interp3_pointwise(keel::VolRef<keel::f64>(Vd.as_ref(), R, C, P),
+    (void)stem::interp::interp3_pointwise(keel::VolRef<keel::f64>(Vd.as_ref(), R, C, P),
                                   {xGrid, C}, {yGrid, R}, {zGrid, P},
                                   xqv.as_ref(), yqv.as_ref(), zqv.as_ref(),
                                   m, {out.doubleDataMut(), nq});

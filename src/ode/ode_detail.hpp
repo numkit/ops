@@ -2,7 +2,7 @@
 //
 // Private (src-only) helpers shared by the explicit Runge-Kutta integrators
 // ode45 (Dormand-Prince 5(4)) and ode23 (Bogacki-Shampine 3(2)): the options
-// struct, its parser, and the FnHandle <-> keel::ode adapter.
+// struct, its parser, and the FnHandle <-> stem::ode adapter.
 #pragma once
 
 #include <keel/array.h>
@@ -11,7 +11,7 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
-#include <keel/ode.h>
+#include <stem/ode.h>
 #include <keel/ref.h>
 #include <keel/static_array.h>
 #include <numkit/value/error.hpp>
@@ -83,9 +83,9 @@ inline OdeOpts read_opts(const Value &opts, keel::i32 refine_default)
     return o;
 }
 
-using KeelOdeSolverFn = keel::Result<keel::ode::Solution> (*)(
-    keel::ode::RhsFn, keel::ArrayRef<keel::f64>,
-    keel::ArrayRef<keel::f64>, const keel::ode::Options &,
+using KeelOdeSolverFn = keel::Result<stem::ode::Solution> (*)(
+    stem::ode::RhsFn, keel::ArrayRef<keel::f64>,
+    keel::ArrayRef<keel::f64>, const stem::ode::Options &,
     keel::Allocator *);
 
 inline keel::Tuple<Value, Value>
@@ -124,7 +124,7 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
         throw Error(keel::format("{}: AbsTol must be scalar or match length(y0)", solver),
                     0, 0, solver, "", keel::format("numkit:{}:absTolSize", solver));
 
-    keel::ode::Options kopts;
+    stem::ode::Options kopts;
     kopts.rel_tol = O.rel_tol;
     kopts.abs_tol = keel::ArrayRef<keel::f64>(O.abs_tol.data(), O.abs_tol.size());
     kopts.max_step = O.max_step;
@@ -171,7 +171,7 @@ runKeelOde(KeelOdeSolverFn solver_fn, const char *solver, keel::i32 refine_defau
         }
     }
 
-    const keel::ode::Solution &sol = *solRes;
+    const stem::ode::Solution &sol = *solRes;
     const keel::usize m = sol.num_points();
     Value t_val = Value::matrix(m, 1, ValueType::DOUBLE, mr);
     if (m > 0) keel::copy_n(sol.t.data(), m, t_val.doubleDataMut());

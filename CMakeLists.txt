@@ -42,7 +42,7 @@ if(DEFINED _numkit_saved_warn_deprecated AND NOT "${_numkit_saved_warn_deprecate
     set(CMAKE_WARN_DEPRECATED "${_numkit_saved_warn_deprecated}" CACHE BOOL "" FORCE)
 endif()
 
-# Standalone keelcpp libraries (compress, imagefile, fft, random, linalg)
+# Standalone keelcpp libraries (compress, imagefile, fft, random, linalg, vmath)
 foreach(_keel_pair
     "KEEL:keel"
     "KEEL_COMPRESS:compress"
@@ -51,7 +51,6 @@ foreach(_keel_pair
     "KEEL_RANDOM:random"
     "KEEL_LINALG:linalg"
     "KEEL_VMATH:vmath"
-    "KEEL_SPECFUN:specfun"
 )
     string(REPLACE ":" ";" _keel_parts "${_keel_pair}")
     list(GET _keel_parts 0 _keel_var)
@@ -69,6 +68,33 @@ foreach(_keel_pair
     endif()
 endforeach()
 
+# Standalone stemcpp libraries (specfun, geom, interp, ode, quad, optim, poly, signal)
+foreach(_stem_pair
+    "STEM_SPECFUN:specfun"
+    "STEM_GEOM:geom"
+    "STEM_INTERP:interp"
+    "STEM_ODE:ode"
+    "STEM_QUAD:quad"
+    "STEM_OPTIM:optim"
+    "STEM_POLY:poly"
+    "STEM_SIGNAL:signal"
+)
+    string(REPLACE ":" ";" _stem_parts "${_stem_pair}")
+    list(GET _stem_parts 0 _stem_var)
+    list(GET _stem_parts 1 _stem_dir)
+    if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_${_stem_var})
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/${_stem_dir}/CMakeLists.txt")
+            set(FETCHCONTENT_SOURCE_DIR_${_stem_var}
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/${_stem_dir}"
+                CACHE PATH "")
+        elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../stemcpp/${_stem_dir}/CMakeLists.txt")
+            set(FETCHCONTENT_SOURCE_DIR_${_stem_var}
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../stemcpp/${_stem_dir}"
+                CACHE PATH "")
+        endif()
+    endif()
+endforeach()
+
 set(KEEL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_COMPRESS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_IMAGEFILE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -76,14 +102,21 @@ set(KEEL_FFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_RANDOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_LINALG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_VMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(KEEL_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_FFT_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 set(KEEL_VMATH_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_VMATH_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
-set(KEEL_SPECFUN_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
-set(KEEL_SPECFUN_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
+set(STEM_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_SPECFUN_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
+set(STEM_SPECFUN_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
+set(STEM_GEOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_INTERP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_ODE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_QUAD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_OPTIM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -191,156 +224,156 @@ if(NOT TARGET keel::vmath)
     FetchContent_MakeAvailable(keel_vmath)
 endif()
 
-if(NOT TARGET keel::specfun)
-    find_package(keel_specfun QUIET CONFIG)
-    if(TARGET keel::keel_specfun AND NOT TARGET keel::specfun)
-        add_library(keel::specfun ALIAS keel::keel_specfun)
+if(NOT TARGET stem::specfun)
+    find_package(stem_specfun QUIET CONFIG)
+    if(TARGET stem::stem_specfun AND NOT TARGET stem::specfun)
+        add_library(stem::specfun ALIAS stem::stem_specfun)
     endif()
 endif()
-if(NOT TARGET keel::specfun)
-    set(KEEL_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/specfun/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_SPECFUN)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_SPECFUN "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/specfun" CACHE PATH "Local keel_specfun checkout")
+if(NOT TARGET stem::specfun)
+    set(STEM_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/specfun/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_SPECFUN)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_SPECFUN "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/specfun" CACHE PATH "Local stem_specfun checkout")
     endif()
     FetchContent_Declare(
-        keel_specfun
-        GIT_REPOSITORY https://github.com/keelcpp/specfun.git
-        GIT_TAG        6c869dff50fbd60bda6e7b102692ef8fd0a4be4f
+        stem_specfun
+        GIT_REPOSITORY https://github.com/stemcpp/specfun.git
+        GIT_TAG        f22a6db3f5f83a314e0b9c1f08f46e2207a024a5
     )
-    FetchContent_MakeAvailable(keel_specfun)
+    FetchContent_MakeAvailable(stem_specfun)
 endif()
 
-if(NOT TARGET keel::geom)
-    find_package(keel_geom QUIET CONFIG)
-    if(TARGET keel::keel_geom AND NOT TARGET keel::geom)
-        add_library(keel::geom ALIAS keel::keel_geom)
+if(NOT TARGET stem::geom)
+    find_package(stem_geom QUIET CONFIG)
+    if(TARGET stem::stem_geom AND NOT TARGET stem::geom)
+        add_library(stem::geom ALIAS stem::stem_geom)
     endif()
 endif()
-if(NOT TARGET keel::geom)
-    set(KEEL_GEOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/geom/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_GEOM)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_GEOM "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/geom" CACHE PATH "Local keel_geom checkout")
+if(NOT TARGET stem::geom)
+    set(STEM_GEOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/geom/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_GEOM)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_GEOM "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/geom" CACHE PATH "Local stem_geom checkout")
     endif()
     FetchContent_Declare(
-        keel_geom
-        GIT_REPOSITORY https://github.com/keelcpp/geom.git
-        GIT_TAG        2eccbdaf85ff4e6a15aa30c8748482c75adf5de2
+        stem_geom
+        GIT_REPOSITORY https://github.com/stemcpp/geom.git
+        GIT_TAG        cfd0a531a8dffa83a4c41803cabbd46d7c345ed0
     )
-    FetchContent_MakeAvailable(keel_geom)
+    FetchContent_MakeAvailable(stem_geom)
 endif()
 
-if(NOT TARGET keel::interp)
-    find_package(keel_interp QUIET CONFIG)
-    if(TARGET keel::keel_interp AND NOT TARGET keel::interp)
-        add_library(keel::interp ALIAS keel::keel_interp)
+if(NOT TARGET stem::interp)
+    find_package(stem_interp QUIET CONFIG)
+    if(TARGET stem::stem_interp AND NOT TARGET stem::interp)
+        add_library(stem::interp ALIAS stem::stem_interp)
     endif()
 endif()
-if(NOT TARGET keel::interp)
-    set(KEEL_INTERP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/interp/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_INTERP)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_INTERP "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/interp" CACHE PATH "Local keel_interp checkout")
+if(NOT TARGET stem::interp)
+    set(STEM_INTERP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/interp/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_INTERP)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_INTERP "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/interp" CACHE PATH "Local stem_interp checkout")
     endif()
     FetchContent_Declare(
-        keel_interp
-        GIT_REPOSITORY https://github.com/keelcpp/interp.git
-        GIT_TAG        1e1274af9cbae9f8a58e851e48d3c6ff4b0df1c0
+        stem_interp
+        GIT_REPOSITORY https://github.com/stemcpp/interp.git
+        GIT_TAG        3cbbc691ae3f6a9b183e639829962e5549b617a6
     )
-    FetchContent_MakeAvailable(keel_interp)
+    FetchContent_MakeAvailable(stem_interp)
 endif()
 
-if(NOT TARGET keel::ode)
-    find_package(keel_ode QUIET CONFIG)
-    if(TARGET keel::keel_ode AND NOT TARGET keel::ode)
-        add_library(keel::ode ALIAS keel::keel_ode)
+if(NOT TARGET stem::ode)
+    find_package(stem_ode QUIET CONFIG)
+    if(TARGET stem::stem_ode AND NOT TARGET stem::ode)
+        add_library(stem::ode ALIAS stem::stem_ode)
     endif()
 endif()
-if(NOT TARGET keel::ode)
-    set(KEEL_ODE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/ode/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_ODE)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_ODE "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/ode" CACHE PATH "Local keel_ode checkout")
+if(NOT TARGET stem::ode)
+    set(STEM_ODE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/ode/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_ODE)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_ODE "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/ode" CACHE PATH "Local stem_ode checkout")
     endif()
     FetchContent_Declare(
-        keel_ode
-        GIT_REPOSITORY https://github.com/keelcpp/ode.git
-        GIT_TAG        51390d6b7bc61cc2b3d146d30b396d4b59715635
+        stem_ode
+        GIT_REPOSITORY https://github.com/stemcpp/ode.git
+        GIT_TAG        917d594eed7319700adc458400642a4630f9237c
     )
-    FetchContent_MakeAvailable(keel_ode)
+    FetchContent_MakeAvailable(stem_ode)
 endif()
 
-if(NOT TARGET keel::quad)
-    find_package(keel_quad QUIET CONFIG)
-    if(TARGET keel::keel_quad AND NOT TARGET keel::quad)
-        add_library(keel::quad ALIAS keel::keel_quad)
+if(NOT TARGET stem::quad)
+    find_package(stem_quad QUIET CONFIG)
+    if(TARGET stem::stem_quad AND NOT TARGET stem::quad)
+        add_library(stem::quad ALIAS stem::stem_quad)
     endif()
 endif()
-if(NOT TARGET keel::quad)
-    set(KEEL_QUAD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/quad/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_QUAD)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_QUAD "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/quad" CACHE PATH "Local keel_quad checkout")
+if(NOT TARGET stem::quad)
+    set(STEM_QUAD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/quad/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_QUAD)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_QUAD "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/quad" CACHE PATH "Local stem_quad checkout")
     endif()
     FetchContent_Declare(
-        keel_quad
-        GIT_REPOSITORY https://github.com/keelcpp/quad.git
-        GIT_TAG        6debd7a6f4cf2bc4b268f49f94e0e06bcd584e1b
+        stem_quad
+        GIT_REPOSITORY https://github.com/stemcpp/quad.git
+        GIT_TAG        bbad0e63934d1b6e0ed0ffb74dde6e34c1cc69a1
     )
-    FetchContent_MakeAvailable(keel_quad)
+    FetchContent_MakeAvailable(stem_quad)
 endif()
 
-if(NOT TARGET keel::optim)
-    find_package(keel_optim QUIET CONFIG)
-    if(TARGET keel::keel_optim AND NOT TARGET keel::optim)
-        add_library(keel::optim ALIAS keel::keel_optim)
+if(NOT TARGET stem::optim)
+    find_package(stem_optim QUIET CONFIG)
+    if(TARGET stem::stem_optim AND NOT TARGET stem::optim)
+        add_library(stem::optim ALIAS stem::stem_optim)
     endif()
 endif()
-if(NOT TARGET keel::optim)
-    set(KEEL_OPTIM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/optim/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_OPTIM)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_OPTIM "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/optim" CACHE PATH "Local keel_optim checkout")
+if(NOT TARGET stem::optim)
+    set(STEM_OPTIM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/optim/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_OPTIM)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_OPTIM "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/optim" CACHE PATH "Local stem_optim checkout")
     endif()
     FetchContent_Declare(
-        keel_optim
-        GIT_REPOSITORY https://github.com/keelcpp/optim.git
-        GIT_TAG        248a2050d22a1dc202d073fe023663e098bc9d99
+        stem_optim
+        GIT_REPOSITORY https://github.com/stemcpp/optim.git
+        GIT_TAG        c6616e9049ad6ccadfab80b470ce514e0e0afdb9
     )
-    FetchContent_MakeAvailable(keel_optim)
+    FetchContent_MakeAvailable(stem_optim)
 endif()
 
-if(NOT TARGET keel::poly)
-    find_package(keel_poly QUIET CONFIG)
-    if(TARGET keel::keel_poly AND NOT TARGET keel::poly)
-        add_library(keel::poly ALIAS keel::keel_poly)
+if(NOT TARGET stem::poly)
+    find_package(stem_poly QUIET CONFIG)
+    if(TARGET stem::stem_poly AND NOT TARGET stem::poly)
+        add_library(stem::poly ALIAS stem::stem_poly)
     endif()
 endif()
-if(NOT TARGET keel::poly)
-    set(KEEL_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/poly/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_POLY)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_POLY "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/poly" CACHE PATH "Local keel_poly checkout")
+if(NOT TARGET stem::poly)
+    set(STEM_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/poly/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_POLY)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_POLY "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/poly" CACHE PATH "Local stem_poly checkout")
     endif()
     FetchContent_Declare(
-        keel_poly
-        GIT_REPOSITORY https://github.com/keelcpp/poly.git
-        GIT_TAG        85cc14217a95a3d89a392a8bcf13bf15ea76d171
+        stem_poly
+        GIT_REPOSITORY https://github.com/stemcpp/poly.git
+        GIT_TAG        8c94cf7c32c53f30d18bbfb49c2897774c6d5833
     )
-    FetchContent_MakeAvailable(keel_poly)
+    FetchContent_MakeAvailable(stem_poly)
 endif()
 
-if(NOT TARGET keel::signal)
-    find_package(keel_signal QUIET CONFIG)
-    if(TARGET keel::keel_signal AND NOT TARGET keel::signal)
-        add_library(keel::signal ALIAS keel::keel_signal)
+if(NOT TARGET stem::signal)
+    find_package(stem_signal QUIET CONFIG)
+    if(TARGET stem::stem_signal AND NOT TARGET stem::signal)
+        add_library(stem::signal ALIAS stem::stem_signal)
     endif()
 endif()
-if(NOT TARGET keel::signal)
-    set(KEEL_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/signal/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_KEEL_SIGNAL)
-        set(FETCHCONTENT_SOURCE_DIR_KEEL_SIGNAL "${CMAKE_CURRENT_SOURCE_DIR}/../../../keelcpp/signal" CACHE PATH "Local keel_signal checkout")
+if(NOT TARGET stem::signal)
+    set(STEM_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/signal/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_SIGNAL)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_SIGNAL "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/signal" CACHE PATH "Local stem_signal checkout")
     endif()
     FetchContent_Declare(
-        keel_signal
-        GIT_REPOSITORY https://github.com/keelcpp/signal.git
-        GIT_TAG        65fc7c3a0182043acbc746e65300887334f47016
+        stem_signal
+        GIT_REPOSITORY https://github.com/stemcpp/signal.git
+        GIT_TAG        145fb8b1eb85b9455d043199bd548bb744e112bc
     )
-    FetchContent_MakeAvailable(keel_signal)
+    FetchContent_MakeAvailable(stem_signal)
 endif()
 
 set(NUMKIT_OPS_SOURCES
@@ -420,7 +453,7 @@ target_include_directories(numkit_ops
 )
 
 target_link_libraries(numkit_ops
-    PUBLIC numkit_value keel::random keel::linalg keel::vmath keel::specfun keel::geom keel::interp keel::ode keel::quad keel::optim keel::poly keel::signal
+    PUBLIC numkit_value keel::random keel::linalg keel::vmath stem::specfun stem::geom stem::interp stem::ode stem::quad stem::optim stem::poly stem::signal
     PRIVATE hwy hwy_contrib keel::compress keel::imagefile keel::fft
 )
 

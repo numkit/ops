@@ -1,6 +1,6 @@
 // toolboxes/builtin/src/math/elementary/polynomials.cpp
 //
-// Value-level polynomial builtins delegating numerical kernels to keel::poly.
+// Value-level polynomial builtins delegating numerical kernels to stem::poly.
 
 #include <keel/arena.h>
 #include <keel/algo.h>
@@ -10,7 +10,7 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
-#include <keel/poly.h>
+#include <stem/poly.h>
 #include <keel/ref.h>
 
 #include <numkit/builtin/elmat.hpp>  // poly_of_matrix
@@ -36,7 +36,7 @@ Value roots(const Value &p, keel::Allocator *mr)
     const keel::usize n = p.numel();
     keel::Array<keel::c64> rs(scratch.allocator());
     if (p.type() == ValueType::COMPLEX) {
-        auto rsRes = keel::poly::roots(keel::ArrayRef<keel::c64>(p.complexData(), n), scratch.allocator());
+        auto rsRes = stem::poly::roots(keel::ArrayRef<keel::c64>(p.complexData(), n), scratch.allocator());
         if (!rsRes.is_ok())
             throw Error("roots: input must not contain NaN or Inf",
                         0, 0, "roots", "", "numkit:roots:nonFinite");
@@ -45,7 +45,7 @@ Value roots(const Value &p, keel::Allocator *mr)
         auto coeffs = keel::Array<keel::f64>(n, scratch.allocator());
         for (keel::usize i = 0; i < n; ++i)
             coeffs[i] = p.elemAsDouble(i);
-        auto rsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(coeffs.data(), coeffs.size()), scratch.allocator());
+        auto rsRes = stem::poly::roots(keel::ArrayRef<keel::f64>(coeffs.data(), coeffs.size()), scratch.allocator());
         if (!rsRes.is_ok())
             throw Error("roots: input must not contain NaN or Inf",
                         0, 0, "roots", "", "numkit:roots:nonFinite");
@@ -78,7 +78,7 @@ Value polyder(const Value &p, keel::Allocator *mr)
 {
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto pv = readPolyAsDouble(p, "polyder", scratch.allocator());
-    auto deriv = keel::poly::deriv(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), scratch.allocator());
+    auto deriv = stem::poly::deriv(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), scratch.allocator());
     return rowFromVec(deriv.data(), deriv.size(), mr);
 }
 
@@ -88,7 +88,7 @@ polyder(const Value &b, const Value &a, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto bv = readPolyAsDouble(b, "polyder", scratch.allocator());
     auto av = readPolyAsDouble(a, "polyder", scratch.allocator());
-    auto res = keel::poly::deriv_ratio(keel::ArrayRef<keel::f64>(bv.data(), bv.size()),
+    auto res = stem::poly::deriv_ratio(keel::ArrayRef<keel::f64>(bv.data(), bv.size()),
                                        keel::ArrayRef<keel::f64>(av.data(), av.size()),
                                        scratch.allocator());
     if (!res.is_ok())
@@ -102,7 +102,7 @@ Value polyint(const Value &p, keel::f64 k, keel::Allocator *mr)
 {
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto pv = readPolyAsDouble(p, "polyint", scratch.allocator());
-    auto r = keel::poly::integ(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), k, scratch.allocator());
+    auto r = stem::poly::integ(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), k, scratch.allocator());
     return rowFromVec(r.data(), r.size(), mr);
 }
 
@@ -120,7 +120,7 @@ tf2zp(const Value &b, const Value &a, keel::Allocator *mr)
     while (bnz < bv.size() && bv[bnz] == 0.0) ++bnz;
     if (bv.empty() || bnz == bv.size()) {
         auto z = Value::matrix(0, 1, ValueType::DOUBLE, mr);
-        auto pRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
+        auto pRootsRes = stem::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
         if (!pRootsRes.is_ok())
             throw Error("tf2zp: denominator must not contain NaN or Inf",
                         0, 0, "tf2zp", "", "numkit:tf2zp:nonFinite");
@@ -128,8 +128,8 @@ tf2zp(const Value &b, const Value &a, keel::Allocator *mr)
         auto k = Value::scalar(0.0, mr);
         return keel::make_tuple(keel::move(z), keel::move(p), keel::move(k));
     }
-    auto zRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(bv.data(), bv.size()), scratch.allocator());
-    auto pRootsRes = keel::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
+    auto zRootsRes = stem::poly::roots(keel::ArrayRef<keel::f64>(bv.data(), bv.size()), scratch.allocator());
+    auto pRootsRes = stem::poly::roots(keel::ArrayRef<keel::f64>(av.data(), av.size()), scratch.allocator());
     if (!zRootsRes.is_ok() || !pRootsRes.is_ok())
         throw Error("tf2zp: inputs must not contain NaN or Inf",
                     0, 0, "tf2zp", "", "numkit:tf2zp:nonFinite");
@@ -146,8 +146,8 @@ zp2tf(const Value &z, const Value &p, keel::f64 k, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto zv = readVecAsComplex(z, "zp2tf", scratch.allocator());
     auto pv = readVecAsComplex(p, "zp2tf", scratch.allocator());
-    auto bRaw = keel::poly::from_roots(keel::ArrayRef<keel::c64>(zv.data(), zv.size()), scratch.allocator());
-    auto aRaw = keel::poly::from_roots(keel::ArrayRef<keel::c64>(pv.data(), pv.size()), scratch.allocator());
+    auto bRaw = stem::poly::from_roots(keel::ArrayRef<keel::c64>(zv.data(), zv.size()), scratch.allocator());
+    auto aRaw = stem::poly::from_roots(keel::ArrayRef<keel::c64>(pv.data(), pv.size()), scratch.allocator());
     for (auto &v : bRaw) v *= k;
     if (bRaw.size() < aRaw.size()) {
         const keel::usize off = aRaw.size() - bRaw.size();
@@ -176,7 +176,7 @@ Value poly(const Value &r, keel::Allocator *mr)
         const keel::f64 *p = r.doubleData();
         for (keel::usize i = 0; i < n; ++i) cv[i] = keel::c64(p[i], 0.0);
     }
-    auto coeffs = keel::poly::from_roots(keel::ArrayRef<keel::c64>(cv.data(), n), scratch.allocator());
+    auto coeffs = stem::poly::from_roots(keel::ArrayRef<keel::c64>(cv.data(), n), scratch.allocator());
     return rowFromVec(coeffs.data(), coeffs.size(), mr);
 }
 
@@ -219,7 +219,7 @@ Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
     for (keel::usize i = 0; i < n * n; ++i)
         aBuf[i] = aCx ? A.complexElem(i) : keel::c64(A.elemAsDouble(i), 0.0);
 
-    auto res = keel::poly::polyvalm(keel::ArrayRef<keel::c64>(pBuf.data(), k),
+    auto res = stem::poly::polyvalm(keel::ArrayRef<keel::c64>(pBuf.data(), k),
                                     keel::MatRef<keel::c64>(aBuf.as_ref(), n, n),
                                     scratch.allocator());
     if (!res.is_ok())
@@ -287,7 +287,7 @@ PolyDiv polydiv(const Value &b, const Value &a, keel::Allocator *mr)
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto res = keel::poly::div(keel::ArrayRef<keel::f64>(b.doubleData(), nb),
+    auto res = stem::poly::div(keel::ArrayRef<keel::f64>(b.doubleData(), nb),
                                keel::ArrayRef<keel::f64>(a.doubleData(), na),
                                scratch.allocator());
     if (!res.is_ok())
@@ -305,7 +305,7 @@ PadeCoef padecoef(keel::f64 T, keel::i32 N, keel::Allocator *mr)
                      0, 0, "padecoef", "", "numkit:padecoef:badN");
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto res = keel::poly::pade_delay(T, keel::as<keel::i32>(N), scratch.allocator());
+    auto res = stem::poly::pade_delay(T, keel::as<keel::i32>(N), scratch.allocator());
     if (!res.is_ok())
         throw Error("padecoef: invalid parameters", 0, 0, "padecoef", "", "numkit:padecoef:failed");
     return { rowFromVec(res->num.data(), res->num.size(), mr),
@@ -348,7 +348,7 @@ ResidueResult residue(const Value &b, const Value &a, keel::Allocator *mr)
     keel::Allocator *salloc = scratch.allocator();
     auto A = readPolyRealForResidue(a, fn, salloc);
     auto B = readPolyRealForResidue(b, fn, salloc);
-    auto res = keel::poly::residue(keel::ArrayRef<keel::f64>(B.data(), B.size()),
+    auto res = stem::poly::residue(keel::ArrayRef<keel::f64>(B.data(), B.size()),
                                    keel::ArrayRef<keel::f64>(A.data(), A.size()),
                                    salloc);
     if (!res.is_ok()) {
@@ -375,7 +375,7 @@ ResidueResult residuez(const Value &b, const Value &a, keel::Allocator *mr)
     keel::Allocator *salloc = scratch.allocator();
     auto A = readPolyRealForResidue(a, fn, salloc);
     auto B = readPolyRealForResidue(b, fn, salloc);
-    auto res = keel::poly::residuez(keel::ArrayRef<keel::f64>(B.data(), B.size()),
+    auto res = stem::poly::residuez(keel::ArrayRef<keel::f64>(B.data(), B.size()),
                                     keel::ArrayRef<keel::f64>(A.data(), A.size()),
                                     salloc);
     if (!res.is_ok()) {
@@ -404,7 +404,7 @@ Value polyfit(const Value &x, const Value &y, keel::i32 deg, keel::Allocator *mr
                      0, 0, "polyfit", "", "numkit:polyfit:tooFewPoints");
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto res = keel::poly::polyfit(keel::ArrayRef<keel::f64>(x.doubleData(), m),
+    auto res = stem::poly::polyfit(keel::ArrayRef<keel::f64>(x.doubleData(), m),
                                    keel::ArrayRef<keel::f64>(y.doubleData(), y.numel()),
                                    keel::as<keel::i32>(deg), scratch.allocator());
     if (!res.is_ok())
@@ -416,7 +416,7 @@ Value polyfit(const Value &x, const Value &y, keel::i32 deg, keel::Allocator *mr
 Value polyval(const Value &p, const Value &x, keel::Allocator *mr)
 {
     auto r = createLike(x, ValueType::DOUBLE, mr);
-    (void)keel::poly::polyval_batch(keel::ArrayRef<keel::f64>(p.doubleData(), p.numel()),
+    (void)stem::poly::polyval_batch(keel::ArrayRef<keel::f64>(p.doubleData(), p.numel()),
                                     keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
                                     keel::MutArrayRef<keel::f64>(r.doubleDataMut(), x.numel()));
     return r;
