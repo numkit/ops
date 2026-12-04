@@ -617,17 +617,85 @@ Value toChar(const Value &x, keel::Allocator *mr)
         }
         return out;
     }
+    if (x.type() == ValueType::COMPLEX) {
+        throw Error("char: complex values cannot be converted to char",
+                    0, 0, "char", "", "numkit:char:complexInput");
+    }
     if (x.isNumeric()) {
-        keel::String s;
-        if (x.isScalar()) {
-            s.push_back(keel::as<char>(keel::as<keel::i32>(x.toScalar())));
-        } else {
-            const keel::f64 *d = x.doubleData();
-            s.reserve(x.numel());
-            for (keel::usize i = 0; i < x.numel(); ++i)
-                s.push_back(keel::as<char>(keel::as<keel::i32>(d[i])));
+        const Dims &d = x.dims();
+        const keel::i32 nd = d.ndim();
+        keel::usize dimBuf[Dims::kMaxRank];
+        for (keel::i32 i = 0; i < nd; ++i)
+            dimBuf[i] = d.dim(i);
+        Value out = (nd <= 2)
+                        ? Value::matrixUninit(d.rows(), d.cols(), ValueType::CHAR, p)
+                        : Value::matrixNDUninit(dimBuf, nd, ValueType::CHAR, p);
+        const keel::usize n = x.numel();
+        if (n == 0)
+            return out;
+        char *dst = out.charDataMut();
+        auto clampCodeUnit = [](keel::f64 v) noexcept -> char {
+            if (!keel::is_finite(v) || v <= 0.0) return '\0';
+            const keel::f64 t = keel::trunc(v);
+            return keel::as<char>(t > 255.0 ? keel::u8{255} : keel::as<keel::u8>(t));
+        };
+        switch (x.type()) {
+        case ValueType::UINT8:
+            keel::mem_copy(dst, x.uint8Data(), n);
+            break;
+        case ValueType::DOUBLE: {
+            const keel::f64 *src = x.doubleData();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = clampCodeUnit(src[i]);
+            break;
         }
-        return Value::fromString(s, p);
+        case ValueType::SINGLE: {
+            const keel::f32 *src = x.singleData();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = clampCodeUnit(keel::as<keel::f64>(src[i]));
+            break;
+        }
+        case ValueType::INT8: {
+            const keel::i8 *src = x.int8Data();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = (src[i] <= 0) ? '\0' : keel::as<char>(src[i]);
+            break;
+        }
+        case ValueType::UINT16: {
+            const keel::u16 *src = x.uint16Data();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = keel::as<char>(src[i] > 255u ? 255u : src[i]);
+            break;
+        }
+        case ValueType::INT16: {
+            const keel::i16 *src = x.int16Data();
+            for (keel::usize i = 0; i < n; ++i)
+                dst[i] = (src[i] <= 0) ? '\0' : keel::as<char>(src[i] > 255 ? 255 : src[i]);
+            break;
+        }
+        case ValueType::UINT32: {
+            const keel::u32 *src = x.uint32Data();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = keel::as<char>(src[i] > 255u ? 255u : src[i]);
+            break;
+        }
+        case ValueType::INT32: {
+            const keel::i32 *src = x.int32Data();
+            for (keel::usize i = 0; i < n; ++i)
+                dst[i] = (src[i] <= 0) ? '\0' : keel::as<char>(src[i] > 255 ? 255 : src[i]);
+            break;
+        }
+        case ValueType::UINT64: {
+            const keel::u64 *src = x.uint64Data();
+            for (keel::usize i = 0; i < n; ++i) dst[i] = keel::as<char>(src[i] > 255u ? 255u : src[i]);
+            break;
+        }
+        case ValueType::INT64: {
+            const keel::i64 *src = x.int64Data();
+            for (keel::usize i = 0; i < n; ++i)
+                dst[i] = (src[i] <= 0) ? '\0' : keel::as<char>(src[i] > 255 ? 255 : src[i]);
+            break;
+        }
+        default:
+            for (keel::usize i = 0; i < n; ++i) dst[i] = clampCodeUnit(x.elemAsDouble(i));
+            break;
+        }
+        return out;
     }
     throw Error("Cannot convert to char", 0, 0, "char", "", "numkit:char:unsupportedType");
 }
@@ -751,7 +819,7 @@ Value deblank(const Value &s, keel::Allocator *mr)
 {
     auto op = [](keel::StringRef r) -> keel::String {
         auto isDeblankWs = [](char c) {
-            return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+            return c == '\0' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
         };
         keel::usize len = r.size();
         while (len > 0 && isDeblankWs(r[len - 1])) --len;

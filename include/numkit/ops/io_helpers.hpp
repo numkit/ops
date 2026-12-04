@@ -85,43 +85,120 @@ inline Value shapeFreadOutput(const keel::f64 *values, keel::usize n,
 
 struct PrecisionInfo
 {
-    keel::i32 first;
-    keel::usize second;
+    keel::i32 first;        // 0 = unsigned, 1 = signed, 2 = float
+    keel::usize second;     // source element size in bytes (1, 2, 4, 8)
+    ValueType srcType = ValueType::DOUBLE;
+    ValueType outType = ValueType::DOUBLE;
+    keel::usize blockCount = 1; // N in 'N*source' before skip
 };
 
-// ── Precision + endian parsing (fread / fwrite) ──────────────────────
-// kind: 0 = unsigned, 1 = signed, 2 = float. byteSize in bytes.
-inline keel::Optional<PrecisionInfo> parsePrecision(keel::StringRef raw)
+namespace detail {
+
+struct SinglePrecisionToken
 {
-    keel::StringRef s = raw;
-    keel::usize arrow = s.find("=>");
-    if (arrow != keel::kInvalidIndex) s = s.substr(0, arrow);
-    s = s.trim();
-    if (!s.empty() && s[0] == '*') s = s.substr(1).trim();
+    keel::i32 kind;
+    keel::usize bytes;
+    ValueType type;
+};
+
+inline keel::Optional<SinglePrecisionToken> parsePrecisionToken(keel::StringRef raw)
+{
+    keel::StringRef s = raw.trim();
     keel::SmallString<64> p;
     for (char c : s) p.push_back(keel::to_ascii_lower(c));
 
-    if (p == "uint8" || p == "uchar" || p == "unsigned char" || p == "char" || p == "char*1")
-        return PrecisionInfo{0, 1};
+    if (p == "char" || p == "char*1")
+        return SinglePrecisionToken{0, 1, ValueType::CHAR};
+    if (p == "uint8" || p == "uchar" || p == "unsigned char")
+        return SinglePrecisionToken{0, 1, ValueType::UINT8};
     if (p == "int8" || p == "schar" || p == "signed char" || p == "integer*1")
-        return PrecisionInfo{1, 1};
+        return SinglePrecisionToken{1, 1, ValueType::INT8};
     if (p == "uint16" || p == "ushort" || p == "unsigned short")
-        return PrecisionInfo{0, 2};
+        return SinglePrecisionToken{0, 2, ValueType::UINT16};
     if (p == "int16" || p == "short" || p == "integer*2")
-        return PrecisionInfo{1, 2};
+        return SinglePrecisionToken{1, 2, ValueType::INT16};
     if (p == "uint32" || p == "uint" || p == "unsigned int" || p == "ulong" || p == "unsigned long")
-        return PrecisionInfo{0, 4};
+        return SinglePrecisionToken{0, 4, ValueType::UINT32};
     if (p == "int32" || p == "int" || p == "long" || p == "integer*4")
-        return PrecisionInfo{1, 4};
+        return SinglePrecisionToken{1, 4, ValueType::INT32};
     if (p == "uint64")
-        return PrecisionInfo{0, 8};
+        return SinglePrecisionToken{0, 8, ValueType::UINT64};
     if (p == "int64" || p == "integer*8")
-        return PrecisionInfo{1, 8};
+        return SinglePrecisionToken{1, 8, ValueType::INT64};
     if (p == "single" || p == "float" || p == "float32" || p == "real*4")
-        return PrecisionInfo{2, 4};
+        return SinglePrecisionToken{2, 4, ValueType::SINGLE};
     if (p == "double" || p == "float64" || p == "real*8")
-        return PrecisionInfo{2, 8};
+        return SinglePrecisionToken{2, 8, ValueType::DOUBLE};
     return keel::kNullOpt;
+}
+
+} // namespace detail
+
+// ── Precision + endian parsing (fread / fwrite) ──────────────────────
+// Supports 'source', '*source', 'source=>dest', 'N*source', and 'N*source=>dest'.
+inline keel::Optional<PrecisionInfo> parsePrecision(keel::StringRef raw)
+{
+    keel::StringRef s = raw.trim();
+    if (s.empty())
+        return keel::kNullOpt;
+
+    keel::StringRef lhs = s;
+    keel::StringRef rhs{};
+    const keel::usize arrow = s.find("=>");
+    if (arrow != keel::kInvalidIndex) {
+        lhs = s.substr(0, arrow).trim();
+        rhs = s.substr(arrow + 2).trim();
+        if (rhs.empty())
+            return keel::kNullOpt;
+    }
+
+    bool starShorthand = false;
+    if (!lhs.empty() && lhs[0] == '*') {
+        starShorthand = true;
+        lhs = lhs.substr(1).trim();
+    }
+
+    keel::usize blockCount = 1;
+    const keel::usize starPos = lhs.find('*');
+    if (starPos != keel::kInvalidIndex && starPos > 0) {
+        const keel::StringRef prefix = lhs.substr(0, starPos).trim();
+        bool allDigits = !prefix.empty();
+        for (char c : prefix) {
+            if (c < '0' || c > '9') {
+                allDigits = false;
+                break;
+            }
+        }
+        if (allDigits) {
+            keel::usize n = 0;
+            for (char c : prefix)
+                n = n * 10 + keel::as<keel::usize>(c - '0');
+            if (n == 0)
+                return keel::kNullOpt;
+            blockCount = n;
+            lhs = lhs.substr(starPos + 1).trim();
+            if (!lhs.empty() && lhs[0] == '*') {
+                starShorthand = true;
+                lhs = lhs.substr(1).trim();
+            }
+        }
+    }
+
+    const auto srcTok = detail::parsePrecisionToken(lhs);
+    if (!srcTok)
+        return keel::kNullOpt;
+
+    ValueType outType = ValueType::DOUBLE;
+    if (arrow != keel::kInvalidIndex) {
+        const auto dstTok = detail::parsePrecisionToken(rhs);
+        if (!dstTok)
+            return keel::kNullOpt;
+        outType = dstTok->type;
+    } else if (starShorthand) {
+        outType = srcTok->type;
+    }
+
+    return PrecisionInfo{srcTok->kind, srcTok->bytes, srcTok->type, outType, blockCount};
 }
 
 // Returns true for big-endian, false for little-endian. 'native' → LE
