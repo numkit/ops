@@ -746,10 +746,8 @@ Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pa
         return r;
     }
 
-    auto r = createMatrix(d, x.type(), mr);
-    if (x.rawBytes() > 0)
-        keel::mem_copy(r.rawDataMut(), x.rawData(), x.rawBytes());
-    return r;
+    Dims newDims = (d.pages > 0) ? Dims(d.rows, d.cols, d.pages) : Dims(d.rows, d.cols);
+    return x.reshapeDims(newDims, mr);
 }
 
 // ND reshape. Same elem-count check, then route to matrixND for nd > 3.
@@ -759,31 +757,7 @@ Value reshapeND(const Value &x, keel::ArrayRef<keel::usize> dims, keel::Allocato
 {
     const keel::usize nDims = dims.size();
     reshape_argcheck(x, dims);
-
-    if (x.isObject())
-        return x.objectReshape(Dims(dims.data(), keel::as<keel::i32>(nDims)), mr);
-
-    if (x.type() == ValueType::CELL || x.type() == ValueType::STRING) {
-        if (nDims <= 3) {
-            const keel::usize r = nDims > 0 ? dims[0] : 1;
-            const keel::usize c = nDims > 1 ? dims[1] : 1;
-            const keel::usize p = nDims > 2 ? dims[2] : 0;
-            return reshape(x, r, c, p, mr);
-        }
-        Value r = (x.type() == ValueType::CELL)
-            ? Value::cellND(dims.data(), keel::as<keel::i32>(nDims), mr)
-            : Value::stringArrayND(dims.data(), keel::as<keel::i32>(nDims), mr);
-        auto &src = x.cellDataVec();
-        auto &dst = r.cellDataVec();
-        for (keel::usize i = 0; i < src.size() && i < dst.size(); ++i)
-            dst[i] = src[i];
-        return r;
-    }
-
-    auto r = createMatrixND(dims.data(), nDims, x.type(), mr);
-    if (x.rawBytes() > 0)
-        keel::mem_copy(r.rawDataMut(), x.rawData(), x.rawBytes());
-    return r;
+    return x.reshapeDims(Dims(dims.data(), keel::as<keel::i32>(nDims)), mr);
 }
 
 Value reshape(const Value &x, keel::ArrayRef<keel::usize> dims, keel::Allocator *mr)

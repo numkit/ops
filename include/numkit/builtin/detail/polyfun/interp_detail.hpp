@@ -13,6 +13,7 @@
 #include <keel/math.h>
 #include <keel/memory.h>
 #include <keel/ref.h>
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/reductions.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
@@ -55,7 +56,7 @@ namespace {
     return yq;
 }
 
-Value packInterpResult(const keel::f64 *yq, keel::usize nq, const Value &xq, keel::Allocator *mr)
+[[maybe_unused]] inline Value packInterpResult(const keel::f64 *yq, keel::usize nq, const Value &xq, keel::Allocator *mr)
 {
     const bool isRow = xq.dims().rows() == 1;
     auto r = isRow ? Value::matrix(1, nq, ValueType::DOUBLE, mr)
@@ -69,14 +70,15 @@ enum class Interp1Extrap { Default, Method, Const };
 
 stem::interp::Interp1Method parseInterp1Method(keel::StringRef method)
 {
-    if (method == "linear")   return stem::interp::Interp1Method::Linear;
-    if (method == "nearest")  return stem::interp::Interp1Method::Nearest;
-    if (method == "previous") return stem::interp::Interp1Method::Previous;
-    if (method == "next")     return stem::interp::Interp1Method::Next;
-    if (method == "spline")   return stem::interp::Interp1Method::Spline;
-    if (method == "pchip")    return stem::interp::Interp1Method::Pchip;
-    if (method == "makima")   return stem::interp::Interp1Method::Makima;
-    if (method == "cubic" || method == "v5cubic") return stem::interp::Interp1Method::Cubic;
+    if (method.empty() || method.equals_ignore_ascii_case("linear"))   return stem::interp::Interp1Method::Linear;
+    if (method.equals_ignore_ascii_case("nearest"))                   return stem::interp::Interp1Method::Nearest;
+    if (method.equals_ignore_ascii_case("previous"))                  return stem::interp::Interp1Method::Previous;
+    if (method.equals_ignore_ascii_case("next"))                      return stem::interp::Interp1Method::Next;
+    if (method.equals_ignore_ascii_case("spline"))                    return stem::interp::Interp1Method::Spline;
+    if (method.equals_ignore_ascii_case("pchip"))                     return stem::interp::Interp1Method::Pchip;
+    if (method.equals_ignore_ascii_case("makima"))                    return stem::interp::Interp1Method::Makima;
+    if (method.equals_ignore_ascii_case("cubic") || method.equals_ignore_ascii_case("v5cubic"))
+        return stem::interp::Interp1Method::Cubic;
     throw Error(keel::format("interp1: unknown method '{}'", method),
                  0, 0, "interp1", "", "numkit:interp1:badMethod");
 }
@@ -91,6 +93,172 @@ stem::interp::ExtrapMode toKeelExtrap(Interp1Extrap mode) noexcept
     return stem::interp::ExtrapMode::Default;
 }
 
+inline bool detectUniformAscendingGrid(const keel::f64 *xd, keel::usize n, keel::f64 &invStepOut) noexcept
+{
+    if (n < 2u)
+        return false;
+    const keel::f64 x0   = xd[0];
+    const keel::f64 xEnd = xd[n - 1u];
+    if (!(xEnd > x0) || !keel::is_finite(x0) || !keel::is_finite(xEnd))
+        return false;
+    const keel::f64 step = (xEnd - x0) / keel::as<keel::f64>(n - 1u);
+    if (!(step > 0.0) || !keel::is_finite(step))
+        return false;
+    const keel::f64 scale = keel::max(keel::abs(x0), keel::abs(xEnd));
+    const keel::f64 tol   = 16.0 * keel::Limits<keel::f64>::kEpsilon * keel::max(1.0, scale);
+    for (keel::usize i = 1u; i < n; ++i) {
+        if (!(xd[i] > xd[i - 1u]))
+            return false;
+        const keel::f64 expected = x0 + keel::as<keel::f64>(i) * step;
+        if (keel::abs(xd[i] - expected) > tol)
+            return false;
+    }
+    invStepOut = 1.0 / step;
+    return keel::is_finite(invStepOut);
+}
+
+template <typename ElemT>
+inline ElemT makeInterpScalar(keel::f64 v) noexcept
+{
+    if constexpr (keel::IsSame<ElemT, keel::c64>) return keel::c64(v, 0.0);
+    else return static_cast<ElemT>(v);
+}
+
+template <typename ElemT>
+inline ElemT makeInterpNaN() noexcept
+{
+    const keel::f64 qn = keel::Limits<keel::f64>::quiet_nan();
+    if constexpr (keel::IsSame<ElemT, keel::c64>) return keel::c64(qn, qn);
+    else return static_cast<ElemT>(qn);
+}
+
+// Fast O(1) uniform-ascending-grid interpolation for Linear / Nearest / Previous / Next
+// across DOUBLE, SINGLE, and COMPLEX (single pass, zero binary search, zero real/imag split!).
+template <typename ElemT>
+void runUniformInterp1Cols(const keel::f64 *xd, keel::usize n, keel::f64 invStep,
+                           const ElemT *yd, keel::usize yStride,
+                           const keel::f64 *xqd, keel::usize nq,
+                           stem::interp::Interp1Method km, Interp1Extrap mode, keel::f64 fill,
+                           ElemT *od, keel::usize oStride, keel::usize numCols) noexcept
+{
+    const keel::f64 x0     = xd[0];
+    const keel::f64 xEnd   = xd[n - 1u];
+    const ElemT nanVal     = makeInterpNaN<ElemT>();
+    const ElemT constFill  = (mode == Interp1Extrap::Const) ? makeInterpScalar<ElemT>(fill) : nanVal;
+    const keel::usize maxI = n - 2u;
+
+    auto evalColRange = [&](keel::usize q0, keel::usize q1, keel::usize c0, keel::usize c1) noexcept {
+        for (keel::usize col = c0; col < c1; ++col) {
+            const ElemT * __restrict yCol = yd + col * yStride;
+            ElemT * __restrict oCol       = od + col * oStride;
+            if (km == stem::interp::Interp1Method::Linear) {
+                for (keel::usize k = q0; k < q1; ++k) {
+                    const keel::f64 q = xqd[k];
+                    if (keel::is_nan(q)) {
+                        oCol[k] = nanVal;
+                        continue;
+                    }
+                    if (q < x0 || q > xEnd) {
+                        if (mode == Interp1Extrap::Method) {
+                            const keel::usize idx = (q < x0) ? 0u : maxI;
+                            const keel::f64 t = (q - xd[idx]) / (xd[idx + 1u] - xd[idx]);
+                            if constexpr (keel::IsSame<ElemT, keel::f32>) {
+                                const keel::f64 v0 = keel::as<keel::f64>(yCol[idx]);
+                                const keel::f64 v1 = keel::as<keel::f64>(yCol[idx + 1u]);
+                                oCol[k] = keel::as<keel::f32>(v0 + (v1 - v0) * t);
+                            } else {
+                                oCol[k] = yCol[idx] + (yCol[idx + 1u] - yCol[idx]) * t;
+                            }
+                        } else {
+                            oCol[k] = constFill;
+                        }
+                        continue;
+                    }
+                    if (q == xEnd) {
+                        oCol[k] = yCol[n - 1u];
+                        continue;
+                    }
+                    const keel::f64 u = (q - x0) * invStep;
+                    keel::usize idx = (u <= 0.0) ? 0u : keel::min<keel::usize>(keel::as<keel::usize>(u), maxI);
+                    if (q < xd[idx] && idx > 0u) --idx;
+                    else if (q > xd[idx + 1u] && idx < maxI) ++idx;
+                    const keel::f64 t = (q - xd[idx]) / (xd[idx + 1u] - xd[idx]);
+                    if constexpr (keel::IsSame<ElemT, keel::f32>) {
+                        const keel::f64 v0 = keel::as<keel::f64>(yCol[idx]);
+                        const keel::f64 v1 = keel::as<keel::f64>(yCol[idx + 1u]);
+                        oCol[k] = keel::as<keel::f32>(v0 + (v1 - v0) * t);
+                    } else {
+                        oCol[k] = yCol[idx] + (yCol[idx + 1u] - yCol[idx]) * t;
+                    }
+                }
+            } else if (km == stem::interp::Interp1Method::Nearest) {
+                for (keel::usize k = q0; k < q1; ++k) {
+                    const keel::f64 q = xqd[k];
+                    if (keel::is_nan(q)) { oCol[k] = nanVal; continue; }
+                    if (q < x0 || q > xEnd) {
+                        oCol[k] = (mode == Interp1Extrap::Method) ? ((q < x0) ? yCol[0] : yCol[n - 1u]) : constFill;
+                        continue;
+                    }
+                    if (q == xEnd) { oCol[k] = yCol[n - 1u]; continue; }
+                    const keel::f64 u = (q - x0) * invStep;
+                    keel::usize idx = (u <= 0.0) ? 0u : keel::min<keel::usize>(keel::as<keel::usize>(u), maxI);
+                    if (q < xd[idx] && idx > 0u) --idx;
+                    else if (q > xd[idx + 1u] && idx < maxI) ++idx;
+                    const keel::f64 mid = 0.5 * (xd[idx] + xd[idx + 1u]);
+                    oCol[k] = (q >= mid) ? yCol[idx + 1u] : yCol[idx];
+                }
+            } else if (km == stem::interp::Interp1Method::Previous) {
+                for (keel::usize k = q0; k < q1; ++k) {
+                    const keel::f64 q = xqd[k];
+                    if (keel::is_nan(q)) { oCol[k] = nanVal; continue; }
+                    if (q < x0) { oCol[k] = (mode == Interp1Extrap::Const) ? constFill : nanVal; continue; }
+                    if (q > xEnd) { oCol[k] = (mode == Interp1Extrap::Method) ? yCol[n - 1u] : constFill; continue; }
+                    if (q == xEnd) { oCol[k] = yCol[n - 1u]; continue; }
+                    const keel::f64 u = (q - x0) * invStep;
+                    keel::usize idx = (u <= 0.0) ? 0u : keel::min<keel::usize>(keel::as<keel::usize>(u), maxI);
+                    if (q < xd[idx] && idx > 0u) --idx;
+                    else if (q >= xd[idx + 1u] && idx < maxI) ++idx;
+                    oCol[k] = (q >= xd[idx + 1u]) ? yCol[idx + 1u] : yCol[idx];
+                }
+            } else {
+                // Next
+                for (keel::usize k = q0; k < q1; ++k) {
+                    const keel::f64 q = xqd[k];
+                    if (keel::is_nan(q)) { oCol[k] = nanVal; continue; }
+                    if (q > xEnd) { oCol[k] = (mode == Interp1Extrap::Const) ? constFill : nanVal; continue; }
+                    if (q < x0) { oCol[k] = (mode == Interp1Extrap::Method) ? yCol[0] : constFill; continue; }
+                    if (q == x0) { oCol[k] = yCol[0]; continue; }
+                    const keel::f64 u = (q - x0) * invStep;
+                    keel::usize idx = (u <= 0.0) ? 0u : keel::min<keel::usize>(keel::as<keel::usize>(u), maxI);
+                    if (q < xd[idx] && idx > 0u) --idx;
+                    else if (q > xd[idx + 1u] && idx < maxI) ++idx;
+                    oCol[k] = (q == xd[idx]) ? yCol[idx] : yCol[idx + 1u];
+                }
+            }
+        }
+    };
+
+    if (numCols >= 2u && numCols * nq >= 16384u) {
+        numkit::detail::parallel_for(numCols, 1u,
+            [&](keel::usize c0, keel::usize c1) { evalColRange(0u, nq, c0, c1); });
+    } else if (numCols == 1u && nq >= 16384u) {
+        numkit::detail::parallel_for(nq, 8192u,
+            [&](keel::usize q0, keel::usize q1) { evalColRange(q0, q1, 0u, 1u); });
+    } else {
+        evalColRange(0u, nq, 0u, numCols);
+    }
+}
+
+Value allocInterpVectorResult(const Value &xq, keel::usize nq, ValueType vt, keel::Allocator *mr)
+{
+    if (!xq.dims().is3D() && xq.dims().ndim() <= 2 && (xq.dims().isVector() || xq.isScalar())) {
+        const bool isRow = (xq.dims().rows() == 1u);
+        return isRow ? Value::matrixUninit(1u, nq, vt, mr)
+                     : Value::matrixUninit(nq, 1u, vt, mr);
+    }
+    return ops::createForDimsUninit(xq.dims(), vt, mr);
+}
+
 Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
                       keel::StringRef method, Interp1Extrap mode,
                       keel::f64 fill, keel::Allocator *mr)
@@ -102,58 +270,178 @@ Value interp1Dispatch(const Value &x, const Value &y, const Value &xq,
         throw Error("interp1: need at least 2 data points",
                      0, 0, "interp1", "", "numkit:interp1:tooFewPoints");
 
-    if (y.type() == ValueType::COMPLEX) {
-        const keel::usize m = y.numel();
-        Value yr = createLike(y, ValueType::DOUBLE, mr);
-        Value yi = createLike(y, ValueType::DOUBLE, mr);
-        keel::f64 *rp = yr.doubleDataMut();
-        keel::f64 *ip = yi.doubleDataMut();
-        const keel::c64 *c = y.complexData();
-        for (keel::usize i = 0; i < m; ++i) { rp[i] = c[i].real(); ip[i] = c[i].imag(); }
-        Value rr = interp1Dispatch(x, yr, xq, method, mode, fill, mr);
-        Value ri = interp1Dispatch(x, yi, xq, method, mode, fill, mr);
-        Value out = createLike(rr, ValueType::COMPLEX, mr);
-        keel::c64 *o = out.complexDataMut();
-        const keel::f64 *re = rr.doubleData(), *im = ri.doubleData();
-        const keel::usize no = out.numel();
-        for (keel::usize i = 0; i < no; ++i) o[i] = keel::c64(re[i], im[i]);
-        return out;
-    }
-
     const stem::interp::Interp1Method km = parseInterp1Method(method);
-    const stem::interp::ExtrapMode ke = toKeelExtrap(mode);
+    const stem::interp::ExtrapMode ke    = toKeelExtrap(mode);
     const stem::interp::Interp1Options opts{km, ke, fill};
-    const keel::f64 *xd = x.doubleData();
-    const keel::f64 *xqd = xq.doubleData();
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
+    keel::Array<keel::f64> xBuf(scratch.allocator()), xqBuf(scratch.allocator());
+    const keel::f64 *xd = nullptr;
+    if (x.type() == ValueType::DOUBLE && !x.isComplex()) {
+        xd = x.doubleData();
+    } else {
+        xBuf.resize(n);
+        for (keel::usize i = 0u; i < n; ++i) xBuf[i] = x.elemAsDouble(i);
+        xd = xBuf.data();
+    }
+    const keel::f64 *xqd = nullptr;
+    if (xq.type() == ValueType::DOUBLE && !xq.isComplex()) {
+        xqd = xq.doubleData();
+    } else {
+        xqBuf.resize(nq);
+        for (keel::usize i = 0u; i < nq; ++i) xqBuf[i] = xq.elemAsDouble(i);
+        xqd = xqBuf.data();
+    }
 
     const bool yIsVector = y.dims().isVector() || y.isScalar();
+    keel::usize yc = 1u;
     if (yIsVector) {
         if (n != y.numel())
             throw Error("interp1: x and y must have same length",
                          0, 0, "interp1", "", "numkit:interp1:lengthMismatch");
-        keel::Array<keel::f64> yq(nq, scratch.allocator());
-        (void)stem::interp::interp1({xd, n}, {y.doubleData(), n}, {xqd, nq}, opts,
-                            {yq.data(), nq}, scratch.allocator());
-        return packInterpResult(yq.data(), yq.size(), xq, mr);
+    } else {
+        if (y.dims().ndim() > 2)
+            throw Error("interp1: N-D Y arrays are not supported in this "
+                        "revision (vector or 2-D matrix only)",
+                         0, 0, "interp1", "", "numkit:interp1:ndY");
+        const keel::usize yr = keel::as<keel::usize>(y.dims().dim(0));
+        yc = keel::as<keel::usize>(y.dims().dim(1));
+        if (yr != n)
+            throw Error("interp1: for a matrix Y, size(Y,1) must equal length(X)",
+                         0, 0, "interp1", "", "numkit:interp1:lengthMismatch");
     }
 
-    if (y.dims().ndim() > 2)
-        throw Error("interp1: N-D Y arrays are not supported in this "
-                    "revision (vector or 2-D matrix only)",
-                     0, 0, "interp1", "", "numkit:interp1:ndY");
-    const keel::usize yr = keel::as<keel::usize>(y.dims().dim(0));
-    const keel::usize yc = keel::as<keel::usize>(y.dims().dim(1));
-    if (yr != n)
-        throw Error("interp1: for a matrix Y, size(Y,1) must equal length(X)",
-                     0, 0, "interp1", "", "numkit:interp1:lengthMismatch");
-    const keel::f64 *yd = y.doubleData();
-    auto out = Value::matrix(nq, yc, ValueType::DOUBLE, mr);
+    const bool outSingle = (x.type() == ValueType::SINGLE || y.type() == ValueType::SINGLE
+                            || xq.type() == ValueType::SINGLE || y.isSingleComplex());
+    const bool isLocalPiecewise = (km == stem::interp::Interp1Method::Linear
+                                   || km == stem::interp::Interp1Method::Nearest
+                                   || km == stem::interp::Interp1Method::Previous
+                                   || km == stem::interp::Interp1Method::Next);
+
+    keel::f64 invStep = 0.0;
+    const bool uniformAsc = isLocalPiecewise && detectUniformAscendingGrid(xd, n, invStep);
+
+    auto makeOut = [&](ValueType vt) -> Value {
+        Value o = yIsVector ? allocInterpVectorResult(xq, nq, vt, mr)
+                            : Value::matrixUninit(nq, yc, vt, mr);
+        if (vt == ValueType::COMPLEX && outSingle)
+            o.setSingleComplex(true);
+        return o;
+    };
+
+    if (nq == 0u)
+        return makeOut(y.isComplex() ? ValueType::COMPLEX : (outSingle ? ValueType::SINGLE : ValueType::DOUBLE));
+
+    // Fast path 1: Uniform ascending grid + Linear/Nearest/Previous/Next across DOUBLE, SINGLE, and COMPLEX!
+    if (uniformAsc) {
+        if (y.isComplex()) {
+            Value out = makeOut(ValueType::COMPLEX);
+            runUniformInterp1Cols<keel::c64>(xd, n, invStep, y.complexData(), n,
+                                             xqd, nq, km, mode, fill,
+                                             out.complexDataMut(), nq, yc);
+            return out;
+        }
+        if (outSingle && y.type() == ValueType::SINGLE) {
+            Value out = makeOut(ValueType::SINGLE);
+            runUniformInterp1Cols<keel::f32>(xd, n, invStep, y.singleData(), n,
+                                             xqd, nq, km, mode, fill,
+                                             out.singleDataMut(), nq, yc);
+            return out;
+        }
+        if (y.type() == ValueType::DOUBLE && !outSingle) {
+            Value out = makeOut(ValueType::DOUBLE);
+            runUniformInterp1Cols<keel::f64>(xd, n, invStep, y.doubleData(), n,
+                                             xqd, nq, km, mode, fill,
+                                             out.doubleDataMut(), nq, yc);
+            return out;
+        }
+    }
+
+    // General path (non-uniform grid or spline/pchip/makima/cubic)
+    if (y.isComplex()) {
+        Value out = makeOut(ValueType::COMPLEX);
+        const keel::c64 *ycPtr = y.complexData();
+        keel::c64 *od          = out.complexDataMut();
+        auto runCxCol = [&](keel::usize c0, keel::usize c1, keel::Allocator *sAlloc) {
+            keel::Array<keel::f64> yr(n, sAlloc), yi(n, sAlloc), rr(nq, sAlloc), ri(nq, sAlloc);
+            for (keel::usize j = c0; j < c1; ++j) {
+                const keel::c64 *srcCol = ycPtr + j * n;
+                for (keel::usize i = 0u; i < n; ++i) {
+                    yr[i] = srcCol[i].real();
+                    yi[i] = srcCol[i].imag();
+                }
+                (void)stem::interp::interp1({xd, n}, {yr.data(), n}, {xqd, nq}, opts, {rr.data(), nq}, sAlloc);
+                (void)stem::interp::interp1({xd, n}, {yi.data(), n}, {xqd, nq}, opts, {ri.data(), nq}, sAlloc);
+                keel::c64 *dstCol = od + j * nq;
+                for (keel::usize k = 0u; k < nq; ++k)
+                    dstCol[k] = keel::c64(rr[k], ri[k]);
+            }
+        };
+        if (yc >= 2u && yc * nq >= 4096u) {
+            numkit::detail::parallel_for(yc, 1u, [&](keel::usize c0, keel::usize c1) {
+                keel::ArenaTemp ws = keel::get_scratch();
+                runCxCol(c0, c1, ws.allocator());
+            });
+        } else {
+            runCxCol(0u, yc, scratch.allocator());
+        }
+        return out;
+    }
+
+    if (outSingle) {
+        Value out = makeOut(ValueType::SINGLE);
+        keel::f32 *od = out.singleDataMut();
+        auto runF32Col = [&](keel::usize c0, keel::usize c1, keel::Allocator *sAlloc) {
+            keel::Array<keel::f64> yd64(n, sAlloc), o64(nq, sAlloc);
+            for (keel::usize j = c0; j < c1; ++j) {
+                if (y.type() == ValueType::SINGLE) {
+                    const keel::f32 *ys = y.singleData() + j * n;
+                    for (keel::usize i = 0u; i < n; ++i) yd64[i] = keel::as<keel::f64>(ys[i]);
+                } else {
+                    for (keel::usize i = 0u; i < n; ++i) yd64[i] = y.elemAsDouble(j * n + i);
+                }
+                (void)stem::interp::interp1({xd, n}, {yd64.data(), n}, {xqd, nq}, opts, {o64.data(), nq}, sAlloc);
+                keel::f32 *dstCol = od + j * nq;
+                for (keel::usize k = 0u; k < nq; ++k)
+                    dstCol[k] = keel::as<keel::f32>(o64[k]);
+            }
+        };
+        if (yc >= 2u && yc * nq >= 4096u) {
+            numkit::detail::parallel_for(yc, 1u, [&](keel::usize c0, keel::usize c1) {
+                keel::ArenaTemp ws = keel::get_scratch();
+                runF32Col(c0, c1, ws.allocator());
+            });
+        } else {
+            runF32Col(0u, yc, scratch.allocator());
+        }
+        return out;
+    }
+
+    // Real DOUBLE
+    keel::Array<keel::f64> yConv(scratch.allocator());
+    const keel::f64 *yd = nullptr;
+    if (y.type() == ValueType::DOUBLE) {
+        yd = y.doubleData();
+    } else {
+        yConv.resize(y.numel());
+        for (keel::usize i = 0u; i < y.numel(); ++i) yConv[i] = y.elemAsDouble(i);
+        yd = yConv.data();
+    }
+    Value out = makeOut(ValueType::DOUBLE);
     keel::f64 *od = out.doubleDataMut();
-    for (keel::usize j = 0; j < yc; ++j) {
-        (void)stem::interp::interp1({xd, n}, {yd + j * yr, n}, {xqd, nq}, opts,
-                            {od + j * nq, nq}, scratch.allocator());
+    if (yc >= 2u && yc * nq >= 4096u) {
+        numkit::detail::parallel_for(yc, 1u, [&](keel::usize c0, keel::usize c1) {
+            keel::ArenaTemp ws = keel::get_scratch();
+            for (keel::usize j = c0; j < c1; ++j) {
+                (void)stem::interp::interp1({xd, n}, {yd + j * n, n}, {xqd, nq}, opts,
+                                            {od + j * nq, nq}, ws.allocator());
+            }
+        });
+    } else {
+        for (keel::usize j = 0u; j < yc; ++j) {
+            (void)stem::interp::interp1({xd, n}, {yd + j * n, n}, {xqd, nq}, opts,
+                                        {od + j * nq, nq}, scratch.allocator());
+        }
     }
     return out;
 }
