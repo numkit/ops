@@ -315,10 +315,68 @@ static Value complexBinaryMinMax(const Value &a, const Value &b, bool omitNan,
         [omitNan](keel::c64 x, keel::c64 y) { return complexMinMaxPick<IsMax>(x, y, omitNan); }, p);
 }
 
+template <typename ScalarFn>
+static Value tryFastBinaryDoubleMinMax(const Value &a, const Value &b, ScalarFn fn, keel::Allocator *p)
+{
+    const bool aDblArr = (a.type() == ValueType::DOUBLE && !a.isScalar() && a.numel() > 1);
+    const bool bDblArr = (b.type() == ValueType::DOUBLE && !b.isScalar() && b.numel() > 1);
+    const bool aScal   = ((a.type() == ValueType::DOUBLE || a.type() == ValueType::LOGICAL) && a.isScalar());
+    const bool bScal   = ((b.type() == ValueType::DOUBLE || b.type() == ValueType::LOGICAL) && b.isScalar());
+
+    if (aDblArr && bDblArr && a.dims() == b.dims()) {
+        auto out = numkit::ops::createLikeUninit(a, ValueType::DOUBLE, p);
+        const keel::f64 *pa = a.doubleData();
+        const keel::f64 *pb = b.doubleData();
+        keel::f64 *po = out.doubleDataMut();
+        const keel::usize n = a.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    po[i] = fn(pa[i], pb[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return out;
+    }
+    if (aDblArr && bScal) {
+        auto out = numkit::ops::createLikeUninit(a, ValueType::DOUBLE, p);
+        const keel::f64 *pa = a.doubleData();
+        const keel::f64 sb = b.toScalar();
+        keel::f64 *po = out.doubleDataMut();
+        const keel::usize n = a.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    po[i] = fn(pa[i], sb);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return out;
+    }
+    if (aScal && bDblArr) {
+        auto out = numkit::ops::createLikeUninit(b, ValueType::DOUBLE, p);
+        const keel::f64 sa = a.toScalar();
+        const keel::f64 *pb = b.doubleData();
+        keel::f64 *po = out.doubleDataMut();
+        const keel::usize n = b.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    po[i] = fn(sa, pb[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return out;
+    }
+    return Value();
+}
+
 Value max(const Value &a, const Value &b, keel::Allocator *mr)
 {
     keel::Allocator *p = mr;
     if (a.isComplex() || b.isComplex()) return complexBinaryMinMax<true>(a, b, /*omitNan=*/false, p);
+    auto fn = [](keel::f64 aa, keel::f64 bb) noexcept { return keel::fmax(aa, bb); };
+    {
+        Value fast = tryFastBinaryDoubleMinMax(a, b, fn, p);
+        if (!fast.isUnset()) return fast;
+    }
     // Integer / single binary form: result follows MATLAB type promotion
     // (integer wins over double; single wins over double; same-class
     // integers stay; mixed-class integers throw).
@@ -329,19 +387,24 @@ Value max(const Value &a, const Value &b, keel::Allocator *mr)
     }
     // fmax (not std::max) ignores NaN like MATLAB: max([NaN 6],[5 7]) = [5 7]
     // not [NaN 7]. std::max is order-dependent for NaN and returned NaN here.
-    return elementwiseDouble(a, b, [](keel::f64 aa, keel::f64 bb) { return keel::fmax(aa, bb); }, p);
+    return elementwiseDouble(a, b, fn, p);
 }
 
 Value min(const Value &a, const Value &b, keel::Allocator *mr)
 {
     keel::Allocator *p = mr;
     if (a.isComplex() || b.isComplex()) return complexBinaryMinMax<false>(a, b, /*omitNan=*/false, p);
+    auto fn = [](keel::f64 aa, keel::f64 bb) noexcept { return keel::fmin(aa, bb); };
+    {
+        Value fast = tryFastBinaryDoubleMinMax(a, b, fn, p);
+        if (!fast.isUnset()) return fast;
+    }
     {
         auto r = dispatchIntegerBinaryOp(a, b,
             [](auto x, auto y) { return x < y ? x : y; }, p);
         if (!r.isUnset()) return r;
     }
-    return elementwiseDouble(a, b, [](keel::f64 aa, keel::f64 bb) { return keel::fmin(aa, bb); }, p);
+    return elementwiseDouble(a, b, fn, p);
 }
 
 // Binary nan-aware variants. For floating types, NaN propagates as
@@ -352,6 +415,15 @@ Value maxOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr)
 {
     keel::Allocator *p = mr;
     if (a.isComplex() || b.isComplex()) return complexBinaryMinMax<true>(a, b, /*omitNan=*/true, p);
+    auto fn = [](keel::f64 aa, keel::f64 bb) noexcept {
+        if (keel::is_nan(aa)) return bb;
+        if (keel::is_nan(bb)) return aa;
+        return keel::max(aa, bb);
+    };
+    {
+        Value fast = tryFastBinaryDoubleMinMax(a, b, fn, p);
+        if (!fast.isUnset()) return fast;
+    }
     {
         auto r = dispatchIntegerBinaryOp(a, b,
             [](auto x, auto y) {
@@ -364,17 +436,22 @@ Value maxOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr)
             }, p);
         if (!r.isUnset()) return r;
     }
-    return elementwiseDouble(a, b, [](keel::f64 aa, keel::f64 bb) {
-        if (keel::is_nan(aa)) return bb;
-        if (keel::is_nan(bb)) return aa;
-        return keel::max(aa, bb);
-    }, p);
+    return elementwiseDouble(a, b, fn, p);
 }
 
 Value minOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr)
 {
     keel::Allocator *p = mr;
     if (a.isComplex() || b.isComplex()) return complexBinaryMinMax<false>(a, b, /*omitNan=*/true, p);
+    auto fn = [](keel::f64 aa, keel::f64 bb) noexcept {
+        if (keel::is_nan(aa)) return bb;
+        if (keel::is_nan(bb)) return aa;
+        return keel::min(aa, bb);
+    };
+    {
+        Value fast = tryFastBinaryDoubleMinMax(a, b, fn, p);
+        if (!fast.isUnset()) return fast;
+    }
     {
         auto r = dispatchIntegerBinaryOp(a, b,
             [](auto x, auto y) {
@@ -387,11 +464,7 @@ Value minOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr)
             }, p);
         if (!r.isUnset()) return r;
     }
-    return elementwiseDouble(a, b, [](keel::f64 aa, keel::f64 bb) {
-        if (keel::is_nan(aa)) return bb;
-        if (keel::is_nan(bb)) return aa;
-        return keel::min(aa, bb);
-    }, p);
+    return elementwiseDouble(a, b, fn, p);
 }
 
 // ── Generators ───────────────────────────────────────────────────────

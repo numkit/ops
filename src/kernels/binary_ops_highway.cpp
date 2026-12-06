@@ -824,6 +824,22 @@ void broadcastDoubleLoop(DoubleBinOp op,
 {
     const keel::usize total = outR * outC;
     if (total == 0) return;
+    const bool aScalar = (ar == 1u && ac == 1u);
+    const bool bScalar = (br == 1u && bc == 1u);
+    if (total >= numkit::detail::kCheapElementwiseThreshold && (aScalar || bScalar)) {
+        numkit::detail::parallel_for(total, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                const keel::usize len = e - s;
+                const keel::f64 *aSub = aScalar ? a : (a + s);
+                const keel::usize arSub = aScalar ? 1u : len;
+                const keel::f64 *bSub = bScalar ? b : (b + s);
+                const keel::usize brSub = bScalar ? 1u : len;
+                HWY_DYNAMIC_DISPATCH(BroadcastDoubleKernel)(
+                    op, aSub, arSub, 1u, bSub, brSub, 1u, out + s, len, 1u);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return;
+    }
     if (total >= numkit::detail::kCheapElementwiseThreshold && outC >= 6u) {
         numkit::detail::parallel_for(outC, 2u,
             [=](keel::usize c0, keel::usize c1) {

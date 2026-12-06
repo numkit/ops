@@ -10,6 +10,8 @@
 #include <keel/complex.h>
 #include <keel/format.h>
 #include <keel/math.h>
+#include <keel/small_array.h>
+#include <keel/thread_pool.h>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/ops/reductions.hpp>  // engine-free numkit::builtin::detail dim-infra (ops re-export)
@@ -221,9 +223,43 @@ reduceMinMaxAllT(const Value &x, Cmp cmp, ValueType outType, keel::Allocator *mr
     if (x.numel() == 0)
         throw numkit::Error("min/max of empty array is not supported");
     if (x.isScalar() || x.dims().isVector()) {
+        const keel::usize n = x.numel();
+        if (typeMatch && !x.isScalar() && n >= 65536u) {
+            const T *ptr = static_cast<const T *>(x.rawData());
+            constexpr keel::usize kChunk = 65536u;
+            const keel::usize nChunks = (n + kChunk - 1u) / kChunk;
+            keel::SmallArray<T, 64> chunkBest;
+            keel::SmallArray<keel::usize, 64> chunkIdx;
+            chunkBest.resize(nChunks);
+            chunkIdx.resize(nChunks);
+            T *cbPtr = chunkBest.data();
+            keel::usize *ciPtr = chunkIdx.data();
+            keel::parallel_for(nChunks, keel::usize{1},
+                [=](keel::usize c0, keel::usize c1) noexcept {
+                    for (keel::usize c = c0; c < c1; ++c) {
+                        const keel::usize s = c * kChunk;
+                        const keel::usize e = keel::min(n, s + kChunk);
+                        T bVal = ptr[s];
+                        keel::usize bIdx = s;
+                        for (keel::usize i = s + 1u; i < e; ++i) {
+                            const T v = ptr[i];
+                            if (cmp(v, bVal)) { bVal = v; bIdx = i; }
+                        }
+                        cbPtr[c] = bVal;
+                        ciPtr[c] = bIdx;
+                    }
+                });
+            T best = cbPtr[0];
+            keel::usize bi = ciPtr[0];
+            for (keel::usize c = 1u; c < nChunks; ++c) {
+                if (cmp(cbPtr[c], best)) { best = cbPtr[c]; bi = ciPtr[c]; }
+            }
+            return keel::make_tuple(makeScalarT<T>(best, outType, mr),
+                                   Value::scalar(keel::as<keel::f64>(bi + 1), mr));
+        }
         T best = readSrcAsT<T>(x, 0, typeMatch);
         keel::usize bi = 0;
-        for (keel::usize i = 1; i < x.numel(); ++i) {
+        for (keel::usize i = 1; i < n; ++i) {
             const T v = readSrcAsT<T>(x, i, typeMatch);
             if (cmp(v, best)) { best = v; bi = i; }
         }
@@ -541,9 +577,56 @@ reduceMinMaxNanAllT(const Value &x, Cmp cmp, ValueType outType, keel::Allocator 
         throw numkit::Error("min/max of empty array is not supported");
     const bool typeMatch = (x.type() == outType);
     if (x.isScalar() || x.dims().isVector()) {
+        const keel::usize n = x.numel();
+        if (typeMatch && !x.isScalar() && n >= 65536u) {
+            const T *ptr = static_cast<const T *>(x.rawData());
+            constexpr keel::usize kChunk = 65536u;
+            const keel::usize nChunks = (n + kChunk - 1u) / kChunk;
+            keel::SmallArray<T, 64> chunkBest;
+            keel::SmallArray<keel::usize, 64> chunkIdx;
+            chunkBest.resize(nChunks);
+            chunkIdx.resize(nChunks);
+            T *cbPtr = chunkBest.data();
+            keel::usize *ciPtr = chunkIdx.data();
+            keel::parallel_for(nChunks, keel::usize{1},
+                [=](keel::usize c0, keel::usize c1) noexcept {
+                    for (keel::usize c = c0; c < c1; ++c) {
+                        const keel::usize s = c * kChunk;
+                        const keel::usize e = keel::min(n, s + kChunk);
+                        keel::usize fv = keel::Limits<keel::usize>::kMax;
+                        T bVal{};
+                        for (keel::usize i = s; i < e; ++i) {
+                            const T v = ptr[i];
+                            if (isElemNan(v)) continue;
+                            if (fv == keel::Limits<keel::usize>::kMax) { bVal = v; fv = i; }
+                            else if (cmp(v, bVal)) { bVal = v; fv = i; }
+                        }
+                        cbPtr[c] = bVal;
+                        ciPtr[c] = fv;
+                    }
+                });
+            keel::usize firstValid = keel::Limits<keel::usize>::kMax;
+            T best{};
+            for (keel::usize c = 0u; c < nChunks; ++c) {
+                const keel::usize ci = ciPtr[c];
+                if (ci == keel::Limits<keel::usize>::kMax) continue;
+                if (firstValid == keel::Limits<keel::usize>::kMax) { best = cbPtr[c]; firstValid = ci; }
+                else if (cmp(cbPtr[c], best)) { best = cbPtr[c]; firstValid = ci; }
+            }
+            if (firstValid == keel::Limits<keel::usize>::kMax) {
+                if constexpr (keel::IsFloatingPoint<T>)
+                    return keel::make_tuple(makeScalarT<T>(keel::Limits<T>::quiet_nan(), outType, mr),
+                                           Value::scalar(1.0, mr));
+                else
+                    return keel::make_tuple(makeScalarT<T>(T{}, outType, mr),
+                                           Value::scalar(1.0, mr));
+            }
+            return keel::make_tuple(makeScalarT<T>(best, outType, mr),
+                                   Value::scalar(keel::as<keel::f64>(firstValid + 1), mr));
+        }
         keel::usize firstValid = keel::Limits<keel::usize>::kMax;
         T best{};
-        for (keel::usize i = 0; i < x.numel(); ++i) {
+        for (keel::usize i = 0; i < n; ++i) {
             const T v = readSrcAsT<T>(x, i, typeMatch);
             if (isElemNan(v)) continue;
             if (firstValid == keel::Limits<keel::usize>::kMax) { best = v; firstValid = i; }
