@@ -97,10 +97,7 @@ Value perms(const Value &v, keel::Allocator *mr)
                      0, 0, "perms", "", "numkit:perms:tooLarge");
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto vals = keel::Array<keel::f64>(n, scratch.allocator());
-    for (keel::usize i = 0; i < n; ++i)
-        vals[i] = v.elemAsDouble(i);
-
+    const keel::ArrayRef<keel::f64> vals = v.viewDouble(scratch);
     keel::Array<keel::f64> cur(vals, scratch.allocator());
     keel::sort(cur.begin(), cur.end(), [](keel::f64 a, keel::f64 b) { return a > b; });
 
@@ -164,8 +161,7 @@ Value nchoosekCombinations(const Value &v, keel::f64 kd, keel::Allocator *mr)
         return Value::matrix(1, 0, ValueType::DOUBLE, mr);
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto vd = keel::Array<keel::f64>(n, scratch.allocator());
-    for (keel::usize i = 0; i < n; ++i) vd[i] = v.elemAsDouble(i);
+    const keel::ArrayRef<keel::f64> vd = v.viewDouble(scratch);
 
     // Row count R = C(n,k) (computed with the symmetric product to limit error).
     const keel::usize kk = (k > n - k) ? n - k : k;
@@ -257,8 +253,9 @@ Value symrcm(const Value &s, keel::Allocator *mr)
         for (keel::usize k = 0; k < n * n; ++k)
             mask[k] = (cd[k].real() != 0.0 || cd[k].imag() != 0.0) ? 1u : 0u;
     } else {
+        const keel::ArrayRef<keel::f64> sd = s.viewDouble(scratch);
         for (keel::usize k = 0; k < n * n; ++k)
-            mask[k] = (s.elemAsDouble(k) != 0.0) ? 1u : 0u;
+            mask[k] = (sd[k] != 0.0) ? 1u : 0u;
     }
 
     keel::Array<keel::usize> order(n, scratch.allocator());
@@ -267,11 +264,7 @@ Value symrcm(const Value &s, keel::Allocator *mr)
         keel::MutArrayRef<keel::usize>(order.data(), n),
         scratch.allocator());
 
-    auto out = Value::matrix(1, n, ValueType::DOUBLE, mr);
-    keel::f64 *p = out.doubleDataMut();
-    for (keel::usize i = 0; i < n; ++i)
-        p[i] = keel::as<keel::f64>(order[i] + 1u);
-    return out;
+    return Value::fromIndices0Based(order.as_ref(), /*asCol=*/false, mr);
 }
 
 } // namespace numkit::builtin

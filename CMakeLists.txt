@@ -321,7 +321,6 @@ target_include_directories(numkit_ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/elmat
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/polyfun
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/specfun
 )
 
 target_link_libraries(numkit_ops

@@ -45,26 +45,12 @@ inline Value createMatrixUninit(DimsArg d, ValueType type, keel::Allocator *mr =
 // (matrix / matrix3d / matrixND).
 inline Value createForDims(const Dims &d, ValueType type, keel::Allocator *mr = nullptr)
 {
-    const keel::i32 nd = d.ndim();
-    if (nd >= 4) {
-        keel::usize dims[Dims::kMaxRank];
-        for (keel::i32 i = 0; i < nd; ++i)
-            dims[i] = d.dim(i);
-        return Value::matrixND(dims, nd, type, mr);
-    }
-    return createMatrix({d.rows(), d.cols(), d.is3D() ? d.pages() : 0}, type, mr);
+    return Value::forDims(d, type, mr);
 }
 
 inline Value createForDimsUninit(const Dims &d, ValueType type, keel::Allocator *mr = nullptr)
 {
-    const keel::i32 nd = d.ndim();
-    if (nd >= 4) {
-        keel::usize dims[Dims::kMaxRank];
-        for (keel::i32 i = 0; i < nd; ++i)
-            dims[i] = d.dim(i);
-        return Value::matrixNDUninit(dims, nd, type, mr);
-    }
-    return createMatrixUninit({d.rows(), d.cols(), d.is3D() ? d.pages() : 0}, type, mr);
+    return Value::forDimsUninit(d, type, mr);
 }
 
 // Allocate a Value with the same shape as `src`, optionally of a different

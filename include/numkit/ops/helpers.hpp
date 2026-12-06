@@ -16,6 +16,7 @@
 #include <numkit/value/error.hpp>
 #include <numkit/value/argcheck.hpp>    // numkit::argcheck (size-input validation)
 #include <numkit/ops/parallel_for.hpp>
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/value_factory.hpp>   // DimsArg/createMatrix/createForDims/createLike (now in numkit::ops)
 #include <numkit/value/shape_ops.hpp>
 
@@ -174,12 +175,7 @@ inline Value doubleToIntegerExact(const Value &d, ValueType vt,
 // operands through double-only elementwise helpers, then cast the result back.
 inline Value toDoubleValue(const Value &x, keel::Allocator *mr = nullptr)
 {
-    if (x.type() == ValueType::DOUBLE) return x;
-    Value r = createForDims(x.dims(), ValueType::DOUBLE, mr);
-    keel::f64 *dst = r.doubleDataMut();
-    const keel::usize n = x.numel();
-    for (keel::usize i = 0; i < n; ++i) dst[i] = x.elemAsDouble(i);
-    return r;
+    return ops::toDoubleArray(x, mr);
 }
 
 // Exact same-class copy of an integer-typed Value (raw typed copy, so int64

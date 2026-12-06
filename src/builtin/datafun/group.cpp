@@ -40,7 +40,7 @@ void groupOf(const Value &g, keel::Array<keel::usize> &out_groups,
     if (n == 0) { out_unique.clear(); return; }
 
     keel::Array<keel::f64> vals(n, alloc);
-    for (keel::usize i = 0; i < n; ++i) vals[i] = g.elemAsDouble(i);
+    g.copyAsDouble(vals.as_mut_ref());
 
     // Build sorted-unique list of finite values (skip NaN — handled
     // separately by callers).
@@ -163,8 +163,9 @@ GroupsummaryResult groupsummary(const Value &A, const Value &G,
     auto B = (nCols == 1) ? Value::matrix(nGroups, 1, ValueType::DOUBLE, mr)
                           : Value::matrix(nGroups, nCols, ValueType::DOUBLE, mr);
     keel::f64 *bd = B.doubleDataMut();
+    const keel::ArrayRef<keel::f64> ad = A.viewDouble(scratch);
     auto Aget = [&](keel::usize r, keel::usize c) {
-        return A.elemAsDouble(r + c * nRows);
+        return ad[r + c * nRows];
     };
 
     for (keel::usize c = 0; c < nCols; ++c) {
@@ -313,8 +314,9 @@ Value grouptransform(const Value &A, const Value &G,
     for (keel::usize i = 0; i < nRows * nCols; ++i)
         bd[i] = keel::Limits<keel::f64>::quiet_nan();
 
+    const keel::ArrayRef<keel::f64> ad = A.viewDouble(scratch);
     auto Aget = [&](keel::usize r, keel::usize c) {
-        return A.elemAsDouble(r + c * nRows);
+        return ad[r + c * nRows];
     };
 
     for (keel::usize c = 0; c < nCols; ++c) {

@@ -15,6 +15,7 @@
 #include <keel/array.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
+#include <keel/linalg.h>
 #include <keel/math.h>
 
 
@@ -30,62 +31,11 @@ Value histcounts(const Value &x, const Value &edges, keel::Allocator *mr)
 {
     validateEdges(edges, "histcounts");
     const keel::usize nBins = edges.numel() - 1;
-    auto r = Value::matrix(1, nBins, ValueType::DOUBLE, mr);
-    keel::f64 *dst = r.doubleDataMut();
-    keel::fill(dst, dst + nBins, 0.0);
-
-    const keel::f64 *e = edges.doubleData();
-    const keel::f64 *p = x.doubleData();
-    const keel::usize n = x.numel();
-
-    keel::f64 step;
-    if (edgesAreUniform(e, edges.numel(), step)) {
-        const keel::f64 e0 = e[0];
-        const keel::f64 eN = e[nBins];
-        const keel::f64 invStep = 1.0 / step;
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (v >= e0 && v <= eN) {
-                keel::usize bin;
-                if (v == eN) {
-                    bin = nBins - 1;          // last bin is right-closed
-                } else {
-                    bin = keel::as<keel::usize>((v - e0) * invStep);
-                    if (bin >= nBins) bin = nBins - 1;  // FP rounding guard
-                }
-                dst[bin] += 1.0;
-            }
-        }
-        return r;
-    }
-
-    // Irregular-edges path. Inline bounds check + upper_bound.
-    const keel::f64 e0  = e[0];
-    const keel::f64 eN  = e[nBins];
-    const keel::usize nE  = edges.numel();
-    if (nBins <= 8) {
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (!(v >= e0 && v <= eN)) continue;
-            if (v == eN) { dst[nBins - 1] += 1.0; continue; }
-            keel::usize k = 0;
-            while (k + 1 < nBins && e[k + 1] <= v) ++k;
-            dst[k] += 1.0;
-        }
-    } else {
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (!(v >= e0 && v <= eN)) continue;
-            if (v == eN) { dst[nBins - 1] += 1.0; continue; }
-            keel::usize lo = 0, hi = nE;
-            while (lo < hi) {
-                const keel::usize mid = lo + (hi - lo) / 2;
-                if (e[mid] <= v) lo = mid + 1;
-                else hi = mid;
-            }
-            dst[lo - 1] += 1.0;
-        }
-    }
+    auto r = Value::matrixUninit(1, nBins, ValueType::DOUBLE, mr);
+    keel::vmath::histcounts_1d(
+        x.doubleData(), x.numel(),
+        edges.doubleData(), edges.numel(),
+        r.doubleDataMut());
     return r;
 }
 
@@ -103,7 +53,7 @@ Value histcounts(const Value &x, const Value &edges, HistNorm norm, keel::Alloca
     case HistNorm::Count:
         break;                              // handled above
     case HistNorm::Probability:
-        if (N > 0) for (keel::usize i = 0; i < nBins; ++i) c[i] /= N;
+        if (N > 0) keel::linalg::blas::scal(nBins, 1.0 / N, c);
         break;
     case HistNorm::CountDensity:
         for (keel::usize i = 0; i < nBins; ++i) c[i] /= (e[i + 1] - e[i]);
@@ -112,19 +62,14 @@ Value histcounts(const Value &x, const Value &edges, HistNorm norm, keel::Alloca
         if (N > 0)
             for (keel::usize i = 0; i < nBins; ++i) c[i] /= (N * (e[i + 1] - e[i]));
         break;
-    case HistNorm::CumCount: {
-        keel::f64 acc = 0.0;
-        for (keel::usize i = 0; i < nBins; ++i) { acc += c[i]; c[i] = acc; }
+    case HistNorm::CumCount:
+        keel::vmath::cumsum(c, c, nBins);
         break;
-    }
-    case HistNorm::Cdf: {
-        keel::f64 acc = 0.0;
-        for (keel::usize i = 0; i < nBins; ++i) {
-            acc += c[i];
-            c[i] = (N > 0) ? acc / N : 0.0;
-        }
+    case HistNorm::Cdf:
+        keel::vmath::cumsum(c, c, nBins);
+        if (N > 0) keel::linalg::blas::scal(nBins, 1.0 / N, c);
+        else keel::fill_n(c, nBins, 0.0);
         break;
-    }
     }
     return counts;
 }
@@ -170,11 +115,8 @@ keel::f64 sampleStd(keel::ArrayRef<keel::f64> x)
 {
     const keel::usize n = x.size();
     if (n < 2) return 0.0;
-    keel::f64 mean = 0.0;
-    for (keel::f64 v : x) mean += v;
-    mean /= keel::as<keel::f64>(n);
-    keel::f64 s = 0.0;
-    for (keel::f64 v : x) { const keel::f64 d = v - mean; s += d * d; }
+    const keel::f64 m = keel::vmath::mean(x.data(), n);
+    const keel::f64 s = keel::vmath::sum_sq_dev(x.data(), n, m);
     return keel::sqrt(s / keel::as<keel::f64>(n - 1));
 }
 
@@ -184,18 +126,10 @@ keel::f64 iqrMatlab(keel::ArrayRef<keel::f64> x_in, keel::Allocator *alloc)
 {
     const keel::usize n = x_in.size();
     if (n == 0) return 0.0;
-    keel::Array<keel::f64> x(x_in, alloc);
-    keel::sort(x.begin(), x.end());
-    auto prc = [&](keel::f64 p) -> keel::f64 {
-        if (n == 1) return x[0];
-        const keel::f64 pos = p / 100.0 * keel::as<keel::f64>(n) - 0.5;  // 0-based
-        if (pos <= 0.0) return x[0];
-        if (pos >= keel::as<keel::f64>(n - 1)) return x[n - 1];
-        const keel::usize lo = keel::as<keel::usize>(keel::floor(pos));
-        const keel::f64 frac = pos - keel::as<keel::f64>(lo);
-        return x[lo] + frac * (x[lo + 1] - x[lo]);
-    };
-    return prc(75.0) - prc(25.0);
+    keel::Array<keel::f64> work(x_in, alloc);
+    const keel::f64 q75 = keel::vmath::slice_quantile(work.as_mut_ref(), 0.75);
+    const keel::f64 q25 = keel::vmath::slice_quantile(work.as_mut_ref(), 0.25);
+    return q75 - q25;
 }
 
 // Assemble [leftEdge, leftEdge+1..n-1*binWidth, rightEdge] (binpicker tail).
@@ -369,13 +303,14 @@ Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec,
     keel::Allocator *alloc = scratch.allocator();
 
     // Finite-data extremes (MATLAB excludes Inf/NaN from the range).
-    const keel::usize nx = x.numel();
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+    const keel::usize nx = xv.size();
     keel::Array<keel::f64> xc(alloc);
     xc.reserve(nx);
     bool any = false;
     keel::f64 dmin = 0.0, dmax = 0.0;
     for (keel::usize k = 0; k < nx; ++k) {
-        const keel::f64 v = x.elemAsDouble(k);
+        const keel::f64 v = xv[k];
         if (!keel::is_finite(v)) continue;
         xc.push_back(v);
         if (!any) { dmin = dmax = v; any = true; }
@@ -443,69 +378,25 @@ Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec,
             edges = applyMethod(spec.method, xc, dmin, dmax, false, dmin, dmax, alloc);
     }
 
-    Value e = Value::matrix(1, edges.size(), ValueType::DOUBLE, mr);
-    keel::copy(edges.begin(), edges.end(), e.doubleDataMut());
-    return e;
+    return Value::fromRow(edges.as_ref(), mr);
 }
 
 Value discretize(const Value &x, const Value &edges, keel::Allocator *mr)
 {
     validateEdges(edges, "discretize");
-    auto r = createLike(x, ValueType::DOUBLE, mr);
-    const keel::f64 *e = edges.doubleData();
-    const keel::f64 *p = x.doubleData();
-    keel::f64 *dst = r.doubleDataMut();
+    auto r = createLikeUninit(x, ValueType::DOUBLE, mr);
     const keel::usize n = x.numel();
-    const keel::usize nBins = edges.numel() - 1;
-
-    keel::f64 step;
-    if (edgesAreUniform(e, edges.numel(), step)) {
-        const keel::f64 e0 = e[0];
-        const keel::f64 eN = e[nBins];
-        const keel::f64 invStep = 1.0 / step;
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (v >= e0 && v <= eN) {
-                keel::usize bin;
-                if (v == eN) {
-                    bin = nBins - 1;
-                } else {
-                    bin = keel::as<keel::usize>((v - e0) * invStep);
-                    if (bin >= nBins) bin = nBins - 1;
-                }
-                dst[i] = keel::as<keel::f64>(bin + 1); // 1-based
-            } else {
-                dst[i] = keel::kNaN;
-            }
-        }
-        return r;
-    }
-
-    const keel::f64 e0 = e[0];
-    const keel::f64 eN = e[nBins];
-    const keel::usize nE = edges.numel();
-    if (nBins <= 8) {
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (!(v >= e0 && v <= eN)) { dst[i] = keel::kNaN; continue; }
-            if (v == eN) { dst[i] = keel::as<keel::f64>(nBins); continue; }
-            keel::usize k = 0;
-            while (k + 1 < nBins && e[k + 1] <= v) ++k;
-            dst[i] = keel::as<keel::f64>(k + 1); // 1-based
-        }
-    } else {
-        for (keel::usize i = 0; i < n; ++i) {
-            const keel::f64 v = p[i];
-            if (!(v >= e0 && v <= eN)) { dst[i] = keel::kNaN; continue; }
-            if (v == eN) { dst[i] = keel::as<keel::f64>(nBins); continue; }
-            keel::usize lo = 0, hi = nE;
-            while (lo < hi) {
-                const keel::usize mid = lo + (hi - lo) / 2;
-                if (e[mid] <= v) lo = mid + 1;
-                else hi = mid;
-            }
-            dst[i] = keel::as<keel::f64>(lo); // (lo-1)+1
-        }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    keel::Array<keel::usize> bins(n, scratch.allocator());
+    keel::vmath::histcounts_1d(
+        x.doubleData(), n,
+        edges.doubleData(), edges.numel(),
+        nullptr, bins.data());
+    keel::f64 *dst = r.doubleDataMut();
+    for (keel::usize i = 0; i < n; ++i) {
+        dst[i] = (bins[i] == keel::Limits<keel::usize>::kMax)
+                     ? keel::kNaN
+                     : keel::as<keel::f64>(bins[i] + 1u);
     }
     return r;
 }

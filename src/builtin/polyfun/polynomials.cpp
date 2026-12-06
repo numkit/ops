@@ -20,6 +20,7 @@
 #include <numkit/value/value.hpp>
 
 #include <keel/tuple.h>
+#include <keel/vmath.h>
 
 #include "polynomials_detail.hpp"
 
@@ -41,10 +42,7 @@ Value roots(const Value &p, keel::Allocator *mr)
                         0, 0, "roots", "", "numkit:roots:nonFinite");
         rs = keel::move(*rsRes);
     } else {
-        auto coeffs = keel::Array<keel::f64>(n, scratch.allocator());
-        for (keel::usize i = 0; i < n; ++i)
-            coeffs[i] = p.elemAsDouble(i);
-        auto rsRes = stem::poly::roots(keel::ArrayRef<keel::f64>(coeffs.data(), coeffs.size()), scratch.allocator());
+        auto rsRes = stem::poly::roots(p.viewDouble(scratch), scratch.allocator());
         if (!rsRes.is_ok())
             throw Error("roots: input must not contain NaN or Inf",
                         0, 0, "roots", "", "numkit:roots:nonFinite");
@@ -210,16 +208,10 @@ Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    const bool pCx = p.isComplex(), aCx = A.isComplex();
-    keel::Array<keel::c64> pBuf(k, scratch.allocator());
-    for (keel::usize i = 0; i < k; ++i)
-        pBuf[i] = pCx ? p.complexElem(i) : keel::c64(p.elemAsDouble(i), 0.0);
-    keel::Array<keel::c64> aBuf(n * n, scratch.allocator());
-    for (keel::usize i = 0; i < n * n; ++i)
-        aBuf[i] = aCx ? A.complexElem(i) : keel::c64(A.elemAsDouble(i), 0.0);
+    const keel::ArrayRef<keel::c64> pView = p.viewComplex(scratch);
+    const keel::ArrayRef<keel::c64> aView = A.viewComplex(scratch);
 
-    auto res = stem::poly::polyvalm(keel::ArrayRef<keel::c64>(pBuf.data(), k),
-                                    keel::MatRef<keel::c64>(aBuf.as_ref(), n, n),
+    auto res = stem::poly::polyvalm(pView, keel::MatRef<keel::c64>(aView, n, n),
                                     scratch.allocator());
     if (!res.is_ok())
         throw Error("polyvalm: evaluation failed", 0, 0, "polyvalm", "", "numkit:polyvalm:failed");
@@ -241,8 +233,7 @@ Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
         return s;
     }
     auto out = Value::matrix(n, n, ValueType::DOUBLE, mr);
-    keel::f64 *od = out.doubleDataMut();
-    for (keel::usize i = 0; i < n * n; ++i) od[i] = result[i].real();
+    keel::vmath::real(result.data(), out.doubleDataMut(), n * n);
     return out;
 }
 
@@ -254,15 +245,11 @@ Value packComplexOrReal(keel::ArrayRef<keel::c64> v, keel::Allocator *mr)
             anyComplex = true; break;
         }
     if (!anyComplex) {
-        auto out = Value::matrix(v.size(), 1, ValueType::DOUBLE, mr);
-        for (keel::usize i = 0; i < v.size(); ++i)
-            out.doubleDataMut()[i] = v[i].real();
+        auto out = Value::matrixUninit(v.size(), 1, ValueType::DOUBLE, mr);
+        keel::vmath::real(v.data(), out.doubleDataMut(), v.size());
         return out;
     }
-    auto out = Value::complexMatrix(v.size(), 1, mr);
-    for (keel::usize i = 0; i < v.size(); ++i)
-        out.complexDataMut()[i] = v[i];
-    return out;
+    return Value::fromCol(v, mr);
 }
 
 PolyDiv polydiv(const Value &b, const Value &a, keel::Allocator *mr)
@@ -315,7 +302,7 @@ PadeCoef padecoef(keel::f64 T, keel::i32 N, keel::Allocator *mr)
 
 namespace {
 
-keel::Array<keel::f64> readPolyRealForResidue(const Value &p, const char *fn, keel::Allocator *alloc)
+keel::ArrayRef<keel::f64> readPolyRealForResidue(const Value &p, const char *fn, keel::ArenaTemp &scratch)
 {
     if (p.type() == ValueType::COMPLEX)
         throw Error(keel::format("{}: complex coefficients not supported in v1", fn),
@@ -323,19 +310,14 @@ keel::Array<keel::f64> readPolyRealForResidue(const Value &p, const char *fn, ke
     if (!p.isEmpty() && !p.dims().isVector() && !p.isScalar())
         throw Error(keel::format("{}: arguments must be vectors", fn),
                      0, 0, fn, "", keel::format("numkit:{}:notVector", fn));
-    const keel::usize n = p.numel();
-    keel::Array<keel::f64> v(n, alloc);
-    for (keel::usize i = 0; i < n; ++i) v[i] = p.elemAsDouble(i);
-    return v;
+    return p.viewDouble(scratch);
 }
 
 Value packDirectTerm(keel::ArrayRef<keel::f64> k, keel::Allocator *mr)
 {
     if (k.empty() || (k.size() == 1 && k[0] == 0.0))
         return Value::matrix(0, 0, ValueType::DOUBLE, mr);
-    auto out = Value::matrix(1, k.size(), ValueType::DOUBLE, mr);
-    keel::copy_n(k.data(), k.size(), out.doubleDataMut());
-    return out;
+    return Value::fromRow(k, mr);
 }
 
 } // namespace
@@ -345,11 +327,9 @@ ResidueResult residue(const Value &b, const Value &a, keel::Allocator *mr)
     const char *fn = "residue";
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Allocator *salloc = scratch.allocator();
-    auto A = readPolyRealForResidue(a, fn, salloc);
-    auto B = readPolyRealForResidue(b, fn, salloc);
-    auto res = stem::poly::residue(keel::ArrayRef<keel::f64>(B.data(), B.size()),
-                                   keel::ArrayRef<keel::f64>(A.data(), A.size()),
-                                   salloc);
+    const auto A = readPolyRealForResidue(a, fn, scratch);
+    const auto B = readPolyRealForResidue(b, fn, scratch);
+    auto res = stem::poly::residue(B, A, salloc);
     if (!res.is_ok()) {
         if (res.error().code == keel::ErrorCode::Singular ||
             res.error().code == keel::ErrorCode::InvalidArgument) {
@@ -361,9 +341,9 @@ ResidueResult residue(const Value &b, const Value &a, keel::Allocator *mr)
                     0, 0, fn, "", "numkit:residue:denomZero");
     }
     return {
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res->r.data(), res->r.size()), mr),
-        packComplexOrReal(keel::ArrayRef<keel::c64>(res->p.data(), res->p.size()), mr),
-        packDirectTerm(keel::ArrayRef<keel::f64>(res->k.data(), res->k.size()), mr),
+        packComplexOrReal(res->r.as_ref(), mr),
+        packComplexOrReal(res->p.as_ref(), mr),
+        packDirectTerm(res->k.as_ref(), mr),
     };
 }
 
@@ -372,11 +352,9 @@ ResidueResult residuez(const Value &b, const Value &a, keel::Allocator *mr)
     const char *fn = "residuez";
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Allocator *salloc = scratch.allocator();
-    auto A = readPolyRealForResidue(a, fn, salloc);
-    auto B = readPolyRealForResidue(b, fn, salloc);
-    auto res = stem::poly::residuez(keel::ArrayRef<keel::f64>(B.data(), B.size()),
-                                    keel::ArrayRef<keel::f64>(A.data(), A.size()),
-                                    salloc);
+    const auto A = readPolyRealForResidue(a, fn, scratch);
+    const auto B = readPolyRealForResidue(b, fn, scratch);
+    auto res = stem::poly::residuez(B, A, salloc);
     if (!res.is_ok()) {
         if (res.error().code == keel::ErrorCode::Singular ||
             res.error().code == keel::ErrorCode::InvalidArgument) {

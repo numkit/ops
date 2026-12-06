@@ -20,6 +20,7 @@
 #include <keel/ref.h>
 
 #include <keel/tuple.h>
+#include <keel/vmath.h>
 
 #include <numkit/builtin/datafun.hpp>
 
@@ -225,16 +226,7 @@ hashSetNoNaN(const Value &x, keel::Allocator *alloc)
 
 [[maybe_unused]] bool edgesAreUniform(const keel::f64 *e, keel::usize nEdges, keel::f64 &outStep)
 {
-    if (nEdges < 3) return false;
-    const keel::f64 step = e[1] - e[0];
-    if (!(step > 0)) return false;
-    const keel::f64 tol = keel::abs(step) * 1e-12;
-    for (keel::usize i = 2; i < nEdges; ++i) {
-        const keel::f64 g = e[i] - e[i - 1];
-        if (keel::abs(g - step) > tol) return false;
-    }
-    outStep = step;
-    return true;
+    return keel::vmath::edges_are_uniform(e, nEdges, outStep);
 }
 
 } // namespace (set ops helpers)
@@ -243,17 +235,13 @@ inline keel::usize histcBin(keel::f64 v, const keel::f64 *e, keel::usize nE)
 {
     if (keel::is_nan(v) || v < e[0] || v > e[nE - 1]) return keel::Limits<keel::usize>::kMax;
     if (v == e[nE - 1]) return nE - 1;
-    keel::usize lo = 0, hi = nE;
-    while (lo < hi) {
-        const keel::usize mid = lo + (hi - lo) / 2;
-        if (e[mid] <= v) lo = mid + 1; else hi = mid;
-    }
-    return lo - 1;            // e[lo-1] <= v < e[lo]
+    const keel::f64 *it = keel::upper_bound(e, e + nE, v);
+    return keel::as<keel::usize>(it - e) - 1;  // e[idx] <= v < e[idx+1]
 }
 } // namespace
 namespace {
 
-bool isExactNonnegInt(keel::f64 v, keel::u64 &outU)
+[[maybe_unused]] bool isExactNonnegInt(keel::f64 v, keel::u64 &outU)
 {
     if (!keel::is_finite(v) || v < 0) return false;
     if (v != keel::floor(v))         return false;
@@ -261,27 +249,6 @@ bool isExactNonnegInt(keel::f64 v, keel::u64 &outU)
         return false;
     outU = keel::as<keel::u64>(v);
     return true;
-}
-
-bool isPrimeU64(keel::u64 n)
-{
-    if (n < 2)                return false;
-    if (n == 2 || n == 3)     return true;
-    if (n % 2 == 0)           return false;
-    if (n % 3 == 0)           return false;
-    // 6k ± 1 trial division.
-    for (keel::u64 i = 5; i * i <= n; i += 6) {
-        if (n % i == 0)        return false;
-        if (n % (i + 2) == 0)  return false;
-    }
-    return true;
-}
-
-[[maybe_unused]] bool isPrimeDouble(keel::f64 v)
-{
-    keel::u64 u;
-    if (!isExactNonnegInt(v, u)) return false;
-    return isPrimeU64(u);
 }
 
 } // namespace (number-theory helpers)

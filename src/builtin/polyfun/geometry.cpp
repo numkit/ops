@@ -19,22 +19,6 @@
 
 namespace numkit::builtin {
 
-namespace {
-
-keel::Array<keel::f64> toDoubleArray(const Value &v, keel::Allocator *alloc)
-{
-    const keel::usize n = v.numel();
-    keel::Array<keel::f64> out(n, alloc);
-    if (v.type() == ValueType::DOUBLE && n > 0) {
-        keel::copy_n(v.doubleData(), n, out.data());
-    } else {
-        for (keel::usize i = 0; i < n; ++i) out[i] = v.elemAsDouble(i);
-    }
-    return out;
-}
-
-} // namespace
-
 // ── polyarea ─────────────────────────────────────────────────────────
 
 Value polyarea(const Value &x, const Value &y, keel::Allocator *mr)
@@ -46,9 +30,7 @@ Value polyarea(const Value &x, const Value &y, keel::Allocator *mr)
     if (n < 3)
         return Value::scalar(0.0, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    const auto res = stem::geom::polyarea(xd.as_ref(), yd.as_ref());
+    const auto res = stem::geom::polyarea(x.viewDouble(scratch), y.viewDouble(scratch));
     return Value::scalar(res.value_or(0.0), mr);
 }
 
@@ -66,12 +48,9 @@ Value inpolygon(const Value &xq, const Value &yq, const Value &xv,
     const keel::usize nQ = xq.numel();
     auto out = Value::matrix(xq.dims().rows(), xq.dims().cols(), ValueType::LOGICAL, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xqd = toDoubleArray(xq, scratch.allocator());
-    auto yqd = toDoubleArray(yq, scratch.allocator());
-    auto xvd = toDoubleArray(xv, scratch.allocator());
-    auto yvd = toDoubleArray(yv, scratch.allocator());
-    (void)stem::geom::inpolygon(xqd.as_ref(), yqd.as_ref(), xvd.as_ref(), yvd.as_ref(),
-                    keel::MutArrayRef<keel::u8>(out.logicalDataMut(), nQ));
+    (void)stem::geom::inpolygon(xq.viewDouble(scratch), yq.viewDouble(scratch),
+                                xv.viewDouble(scratch), yv.viewDouble(scratch),
+                                keel::MutArrayRef<keel::u8>(out.logicalDataMut(), nQ));
     return out;
 }
 
@@ -91,17 +70,11 @@ Value convhull(const Value &x, const Value &y, keel::Allocator *mr)
         return out;
     }
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    auto hullRes = stem::geom::convhull(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    auto hullRes = stem::geom::convhull(x.viewDouble(scratch), y.viewDouble(scratch), scratch.allocator());
     keel::Array<keel::usize> hull = hullRes.is_ok()
         ? keel::move(*hullRes)
         : keel::Array<keel::usize>(scratch.allocator());
-    auto out = Value::matrix(hull.size(), 1, ValueType::DOUBLE, mr);
-    keel::f64 *dst = out.doubleDataMut();
-    for (keel::usize i = 0; i < hull.size(); ++i)
-        dst[i] = keel::as<keel::f64>(hull[i] + 1);
-    return out;
+    return Value::fromIndices0Based(hull.as_ref(), /*asCol=*/true, mr);
 }
 
 // ── boundary ─────────────────────────────────────────────────────────
@@ -115,17 +88,11 @@ Value boundary(const Value &x, const Value &y, keel::f64 shrink, keel::Allocator
     if (n < 4)
         return convhull(x, y, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    auto polyRes = stem::geom::boundary(xd.as_ref(), yd.as_ref(), shrink, scratch.allocator());
+    auto polyRes = stem::geom::boundary(x.viewDouble(scratch), y.viewDouble(scratch), shrink, scratch.allocator());
     keel::Array<keel::usize> poly = polyRes.is_ok()
         ? keel::move(*polyRes)
         : keel::Array<keel::usize>(scratch.allocator());
-    auto out = Value::matrix(poly.size(), 1, ValueType::DOUBLE, mr);
-    keel::f64 *dst = out.doubleDataMut();
-    for (keel::usize i = 0; i < poly.size(); ++i)
-        dst[i] = keel::as<keel::f64>(poly[i] + 1);
-    return out;
+    return Value::fromIndices0Based(poly.as_ref(), /*asCol=*/true, mr);
 }
 
 // ── delaunay ─────────────────────────────────────────────────────────
@@ -139,14 +106,12 @@ Value delaunay(const Value &x, const Value &y, keel::Allocator *mr)
     if (n < 3)
         return Value::matrix(0, 3, ValueType::DOUBLE, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    auto trisRes = stem::geom::delaunay(xd.as_ref(), yd.as_ref(), scratch.allocator());
+    auto trisRes = stem::geom::delaunay(x.viewDouble(scratch), y.viewDouble(scratch), scratch.allocator());
     keel::Array<stem::geom::Triangle> tris = trisRes.is_ok()
         ? keel::move(*trisRes)
         : keel::Array<stem::geom::Triangle>(scratch.allocator());
     const keel::usize M = tris.size();
-    auto out = Value::matrix(M, 3, ValueType::DOUBLE, mr);
+    auto out = Value::matrixUninit(M, 3, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     for (keel::usize i = 0; i < M; ++i) {
         dst[0 * M + i] = keel::as<keel::f64>(tris[i].v0 + 1);
@@ -183,22 +148,22 @@ Value griddata(const Value &x, const Value &y, const Value &v,
                      0, 0, "griddata", "", "numkit:griddata:badMethod");
     }
 
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
     Value xqExpanded, yqExpanded;
     const bool bothVectors = xqIn.dims().isVector() && yqIn.dims().isVector();
     const bool diffOrient  = (xqIn.dims().rows() == 1) != (yqIn.dims().rows() == 1);
     if (bothVectors && (xqIn.numel() != yqIn.numel() || (diffOrient && xqIn.numel() > 1))) {
-        const keel::usize rows = yqIn.numel();
-        const keel::usize cols = xqIn.numel();
-        xqExpanded = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
-        yqExpanded = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
+        const keel::ArrayRef<keel::f64> xqv = xqIn.viewDouble(scratch);
+        const keel::ArrayRef<keel::f64> yqv = yqIn.viewDouble(scratch);
+        const keel::usize rows = yqv.size();
+        const keel::usize cols = xqv.size();
+        xqExpanded = Value::matrixUninit(rows, cols, ValueType::DOUBLE, mr);
+        yqExpanded = Value::matrixUninit(rows, cols, ValueType::DOUBLE, mr);
         keel::f64 *xd = xqExpanded.doubleDataMut();
         keel::f64 *yd = yqExpanded.doubleDataMut();
         for (keel::usize c = 0; c < cols; ++c) {
-            const keel::f64 xv = xqIn.elemAsDouble(c);
-            for (keel::usize r = 0; r < rows; ++r) {
-                xd[c * rows + r] = xv;
-                yd[c * rows + r] = yqIn.elemAsDouble(r);
-            }
+            keel::fill_n(xd + c * rows, rows, xqv[c]);
+            keel::copy_n(yqv.data(), rows, yd + c * rows);
         }
     }
     const Value &xq = xqExpanded.isUnset() ? xqIn : xqExpanded;
@@ -210,15 +175,10 @@ Value griddata(const Value &x, const Value &y, const Value &v,
     const keel::usize nq = xq.numel();
     auto out = Value::matrix(xq.dims().rows(), xq.dims().cols(), ValueType::DOUBLE, mr);
 
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    auto vd = toDoubleArray(v, scratch.allocator());
-    auto xqd = toDoubleArray(xq, scratch.allocator());
-    auto yqd = toDoubleArray(yq, scratch.allocator());
-    (void)stem::geom::griddata(xd.as_ref(), yd.as_ref(), vd.as_ref(), xqd.as_ref(), yqd.as_ref(),
-                         method, keel::MutArrayRef<keel::f64>(out.doubleDataMut(), nq),
-                         scratch.allocator());
+    (void)stem::geom::griddata(x.viewDouble(scratch), y.viewDouble(scratch), v.viewDouble(scratch),
+                               xq.viewDouble(scratch), yq.viewDouble(scratch),
+                               method, keel::MutArrayRef<keel::f64>(out.doubleDataMut(), nq),
+                               scratch.allocator());
     return out;
 }
 
@@ -242,12 +202,9 @@ Value histcounts2(const Value &x, const Value &y, const Value &xedgesV,
     auto out = Value::matrix(nx, ny, ValueType::DOUBLE, mr);
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto xd = toDoubleArray(x, scratch.allocator());
-    auto yd = toDoubleArray(y, scratch.allocator());
-    auto xe = toDoubleArray(xedgesV, scratch.allocator());
-    auto ye = toDoubleArray(yedgesV, scratch.allocator());
-    (void)stem::geom::histcounts2(xd.as_ref(), yd.as_ref(), xe.as_ref(), ye.as_ref(),
-                      keel::MutMatRef<keel::f64>({out.doubleDataMut(), nx * ny}, nx, ny));
+    (void)stem::geom::histcounts2(x.viewDouble(scratch), y.viewDouble(scratch),
+                                  xedgesV.viewDouble(scratch), yedgesV.viewDouble(scratch),
+                                  keel::MutMatRef<keel::f64>({out.doubleDataMut(), nx * ny}, nx, ny));
     return out;
 }
 
@@ -271,12 +228,9 @@ Value griddatan(const Value &Xv, const Value &vv, const Value &xi,
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     if (method == "nearest") {
         if (k == 0) return out;
-        auto xd = toDoubleArray(Xv, scratch.allocator());
-        auto vd = toDoubleArray(vv, scratch.allocator());
-        auto xid = toDoubleArray(xi, scratch.allocator());
-        (void)stem::geom::griddatan_nearest(keel::MatRef<keel::f64>(xd.as_ref(), m, n),
-                                      vd.as_ref(),
-                                      keel::MatRef<keel::f64>(xid.as_ref(), k, n),
+        (void)stem::geom::griddatan_nearest(Xv.viewMatDouble(scratch),
+                                      vv.viewDouble(scratch),
+                                      xi.viewMatDouble(scratch),
                                       keel::MutArrayRef<keel::f64>(out.doubleDataMut(), k));
         return out;
     }
@@ -289,12 +243,12 @@ Value griddatan(const Value &Xv, const Value &vv, const Value &xi,
                          0, 0, "griddatan", "",
                          "numkit:griddatan:linearNDUnsupported");
         if (k == 0) return out;
-        auto xd = toDoubleArray(Xv, scratch.allocator());
-        auto vd = toDoubleArray(vv, scratch.allocator());
-        auto xid = toDoubleArray(xi, scratch.allocator());
+        const auto xd = Xv.viewDouble(scratch);
+        const auto vd = vv.viewDouble(scratch);
+        const auto xid = xi.viewDouble(scratch);
         (void)stem::geom::griddata(keel::ArrayRef<keel::f64>(xd.data(), m),
                              keel::ArrayRef<keel::f64>(xd.data() + m, m),
-                             vd.as_ref(),
+                             vd,
                              keel::ArrayRef<keel::f64>(xid.data(), k),
                              keel::ArrayRef<keel::f64>(xid.data() + k, k),
                              stem::geom::ScatteredMethod::Linear,
@@ -341,9 +295,7 @@ MatchpairsResult matchpairs(const Value &C, keel::f64 cU, keel::StringRef mode,
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto cd = toDoubleArray(C, scratch.allocator());
-    auto mpRes = stem::geom::matchpairs(keel::MatRef<keel::f64>(cd.as_ref(), rows, cols),
-                                        cU, maximise, scratch.allocator());
+    auto mpRes = stem::geom::matchpairs(C.viewMatDouble(scratch), cU, maximise, scratch.allocator());
     if (!mpRes.is_ok()) {
         throw Error("matchpairs: invalid cost matrix",
                     0, 0, "matchpairs", "", "numkit:matchpairs:invalidCost");
@@ -352,18 +304,14 @@ MatchpairsResult matchpairs(const Value &C, keel::f64 cU, keel::StringRef mode,
 
     MatchpairsResult result;
     const keel::usize nm = mp.matches.size();
-    result.M = Value::matrix(nm, 2, ValueType::DOUBLE, mr);
+    result.M = Value::matrixUninit(nm, 2, ValueType::DOUBLE, mr);
     keel::f64 *md = result.M.doubleDataMut();
     for (keel::usize k = 0; k < nm; ++k) {
         md[k] = keel::as<keel::f64>(mp.matches[k].row + 1);
         md[nm + k] = keel::as<keel::f64>(mp.matches[k].col + 1);
     }
-    result.uR = Value::matrix(mp.unmatched_rows.size(), 1, ValueType::DOUBLE, mr);
-    for (keel::usize k = 0; k < mp.unmatched_rows.size(); ++k)
-        result.uR.doubleDataMut()[k] = keel::as<keel::f64>(mp.unmatched_rows[k] + 1);
-    result.uC = Value::matrix(mp.unmatched_cols.size(), 1, ValueType::DOUBLE, mr);
-    for (keel::usize k = 0; k < mp.unmatched_cols.size(); ++k)
-        result.uC.doubleDataMut()[k] = keel::as<keel::f64>(mp.unmatched_cols[k] + 1);
+    result.uR = Value::fromIndices0Based(mp.unmatched_rows.as_ref(), /*asCol=*/true, mr);
+    result.uC = Value::fromIndices0Based(mp.unmatched_cols.as_ref(), /*asCol=*/true, mr);
     return result;
 }
 
@@ -385,8 +333,7 @@ AssignmentOptimalResult assignmentoptimal(const Value &distMatrix, keel::Allocat
         return out;
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto origArr = toDoubleArray(distMatrix, scratch.allocator());
-    const keel::MatRef<keel::f64> costView(origArr.as_ref(), nOfRows, nOfColumns);
+    const keel::MatRef<keel::f64> costView = distMatrix.viewMatDouble(scratch);
     const auto res = stem::geom::linear_assignment_munkres(costView, scratch.allocator());
     if (res.is_err()) {
         throw Error("All matrix elements have to be non-negative.",
