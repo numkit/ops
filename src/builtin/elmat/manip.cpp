@@ -12,6 +12,7 @@
 #include <keel/ref.h>
 #include <keel/arena.h>
 #include <keel/array.h>
+#include <keel/complex.h>
 #include <numkit/builtin/elmat.hpp>
 #include <numkit/builtin/ops.hpp>
 
@@ -20,6 +21,7 @@
 #include <numkit/value/error.hpp>
 
 #include <numkit/ops/helpers.hpp>
+#include <numkit/ops/parallel_for.hpp>
 
 
 #include "manip_detail.hpp"
@@ -279,6 +281,21 @@ Value repmatND(const Value &x, keel::ArrayRef<keel::usize> tiles, keel::Allocato
 // ────────────────────────────────────────────────────────────────────
 
 
+namespace {
+#if defined(__EMSCRIPTEN__)
+constexpr keel::usize kFlipParallelBytes = 4 * 1024 * 1024;
+#else
+constexpr keel::usize kFlipParallelBytes = 256 * 1024;
+#endif
+
+template <typename T>
+inline void reverseColTyped(const T *src, T *dst, keel::usize R)
+{
+    for (keel::usize rr = 0; rr < R; ++rr)
+        dst[rr] = src[R - 1 - rr];
+}
+} // namespace
+
 Value fliplr(const Value &x, keel::Allocator *mr)
 {
     const auto &dd = x.dims();
@@ -292,19 +309,29 @@ Value fliplr(const Value &x, keel::Allocator *mr)
     const ValueType t = x.type();
     const keel::usize R = dd.rows(), C = dd.cols();
     const keel::usize P = dd.is3D() ? dd.pages() : 1;
-    auto r = dd.is3D() ? Value::matrix3d(R, C, P, t, mr)
-                       : Value::matrix(R, C, t, mr);
+    auto r = dd.is3D() ? Value::matrix3dUninit(R, C, P, t, mr)
+                       : Value::matrixUninit(R, C, t, mr);
     if (x.numel() == 0) return r;
 
     const keel::usize es = elementSize(t);
     const char *src = static_cast<const char *>(x.rawData());
     char *dst = static_cast<char *>(r.rawDataMut());
-    for (keel::usize pp = 0; pp < P; ++pp)
-        for (keel::usize c = 0; c < C; ++c) {
-            const char *colSrc = src + (pp * R * C + (C - 1 - c) * R) * es;
-            char *colDst = dst + (pp * R * C + c * R) * es;
-            keel::mem_copy(colDst, colSrc, R * es);
-        }
+    const keel::usize totalCols = P * C;
+    const keel::usize colBytes  = R * es;
+    const keel::usize totalBytes = totalCols * colBytes;
+    const keel::usize thresh = (totalBytes >= kFlipParallelBytes && totalCols >= 2) ? 2u : (totalCols + 1u);
+
+    numkit::detail::parallel_for(totalCols, thresh,
+        [=](keel::usize k0, keel::usize k1) {
+            for (keel::usize k = k0; k < k1; ++k) {
+                const keel::usize pp = k / C;
+                const keel::usize c  = k - pp * C;
+                const char *colSrc = src + (pp * R * C + (C - 1 - c) * R) * es;
+                char *colDst       = dst + (pp * R * C + c * R) * es;
+                keel::mem_copy(colDst, colSrc, colBytes);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
     return r;
 }
 
@@ -319,20 +346,57 @@ Value flipud(const Value &x, keel::Allocator *mr)
     const ValueType t = x.type();
     const keel::usize R = dd.rows(), C = dd.cols();
     const keel::usize P = dd.is3D() ? dd.pages() : 1;
-    auto r = dd.is3D() ? Value::matrix3d(R, C, P, t, mr)
-                       : Value::matrix(R, C, t, mr);
+    auto r = dd.is3D() ? Value::matrix3dUninit(R, C, P, t, mr)
+                       : Value::matrixUninit(R, C, t, mr);
     if (x.numel() == 0) return r;
 
     const keel::usize es = elementSize(t);
     const char *src = static_cast<const char *>(x.rawData());
     char *dst = static_cast<char *>(r.rawDataMut());
-    for (keel::usize pp = 0; pp < P; ++pp)
-        for (keel::usize c = 0; c < C; ++c) {
-            const char *colSrc = src + (pp * R * C + c * R) * es;
-            char *colDst = dst + (pp * R * C + c * R) * es;
-            for (keel::usize rr = 0; rr < R; ++rr)
-                keel::mem_copy(colDst + rr * es, colSrc + (R - 1 - rr) * es, es);
-        }
+    if (R == 1) {
+        keel::mem_copy(dst, src, R * C * P * es);
+        return r;
+    }
+
+    const keel::usize totalCols  = P * C;
+    const keel::usize colBytes   = R * es;
+    const keel::usize totalBytes = totalCols * colBytes;
+    const keel::usize thresh = (totalBytes >= kFlipParallelBytes && totalCols >= 2) ? 2u : (totalCols + 1u);
+
+    numkit::detail::parallel_for(totalCols, thresh,
+        [=](keel::usize k0, keel::usize k1) {
+            for (keel::usize k = k0; k < k1; ++k) {
+                const char *colSrc = src + k * colBytes;
+                char *colDst       = dst + k * colBytes;
+                switch (es) {
+                case 8:
+                    reverseColTyped(reinterpret_cast<const keel::u64 *>(colSrc),
+                                    reinterpret_cast<keel::u64 *>(colDst), R);
+                    break;
+                case 4:
+                    reverseColTyped(reinterpret_cast<const keel::u32 *>(colSrc),
+                                    reinterpret_cast<keel::u32 *>(colDst), R);
+                    break;
+                case 2:
+                    reverseColTyped(reinterpret_cast<const keel::u16 *>(colSrc),
+                                    reinterpret_cast<keel::u16 *>(colDst), R);
+                    break;
+                case 1:
+                    reverseColTyped(reinterpret_cast<const keel::u8 *>(colSrc),
+                                    reinterpret_cast<keel::u8 *>(colDst), R);
+                    break;
+                case 16:
+                    reverseColTyped(reinterpret_cast<const keel::c64 *>(colSrc),
+                                    reinterpret_cast<keel::c64 *>(colDst), R);
+                    break;
+                default:
+                    for (keel::usize rr = 0; rr < R; ++rr)
+                        keel::mem_copy(colDst + rr * es, colSrc + (R - 1 - rr) * es, es);
+                    break;
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
     return r;
 }
 

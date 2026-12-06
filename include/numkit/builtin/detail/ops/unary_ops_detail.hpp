@@ -7,6 +7,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/ops/reductions.hpp>
+#include <numkit/builtin/detail/ops/transpose_kernels.hpp>
 
 
 
@@ -47,14 +48,10 @@ inline Value transpose2D(const Value &x, bool conjugate, const char *fnName,
             if (x.isSingleComplex()) r.setSingleComplex(true);
             return r;
         }
-        auto r = Value::complexMatrix(cols, rows, p);
+        auto r = Value::complexMatrixUninit(cols, rows, p);
         if (x.isSingleComplex()) r.setSingleComplex(true);
-        keel::c64 *dst = r.complexDataMut();
-        for (keel::usize i = 0; i < rows; ++i)
-            for (keel::usize j = 0; j < cols; ++j) {
-                const keel::c64 v = x.complexElem(i, j);
-                dst[i * cols + j] = conjugate ? keel::conj(v) : v;
-            }
+        if (rows > 0 && cols > 0)
+            detail::transposeComplex2D(x.complexData(), r.complexDataMut(), rows, cols, conjugate);
         return r;
     }
 
@@ -99,13 +96,9 @@ inline Value transpose2D(const Value &x, bool conjugate, const char *fnName,
     if (t == ValueType::DOUBLE && x.isScalar())
         return Value::scalar(x.toScalar(), p);
     const keel::usize es = elementSize(t);
-    auto r = Value::matrix(cols, rows, t, p);
-    const char *src = static_cast<const char *>(x.rawData());
-    char *dst = static_cast<char *>(r.rawDataMut());
-    for (keel::usize i = 0; i < rows; ++i)
-        for (keel::usize j = 0; j < cols; ++j)
-            keel::mem_copy(dst + (i * cols + j) * es,
-                        src + (j * rows + i) * es, es);
+    auto r = Value::matrixUninit(cols, rows, t, p);
+    if (rows > 0 && cols > 0)
+        detail::transposeBytes2D(x.rawData(), r.rawDataMut(), rows, cols, es);
     return r;
 }
 

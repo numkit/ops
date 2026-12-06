@@ -19,6 +19,7 @@
 
 #include <numkit/value/error.hpp>
 #include <numkit/ops/reductions.hpp>  // engine-free numkit::builtin::detail dim-infra (ops re-export)
+#include <numkit/builtin/detail/ops/transpose_kernels.hpp>
 
 #include <keel/tuple.h>
 
@@ -141,8 +142,10 @@ Value pageTransposeT(const Value &x, ValueType ty, bool conjugate, keel::Allocat
     const keel::usize P = d.is3D() ? d.pages() : 1u;
 
     auto out = (P == 1u)
-        ? Value::matrix(N, M, ty, mr)
-        : Value::matrix3d(N, M, P, ty, mr);
+        ? Value::matrixUninit(N, M, ty, mr)
+        : Value::matrix3dUninit(N, M, P, ty, mr);
+    if (M == 0 || N == 0 || P == 0)
+        return out;
 
     const T *src = static_cast<const T *>(x.rawData());
     T *dst       = static_cast<T *>(out.rawDataMut());
@@ -152,16 +155,11 @@ Value pageTransposeT(const Value &x, ValueType ty, bool conjugate, keel::Allocat
     for (keel::usize p = 0; p < P; ++p) {
         const T *sp = src + p * pageInElems;
         T *dp       = dst + p * pageOutElems;
-        for (keel::usize j = 0; j < N; ++j) {
-            for (keel::usize i = 0; i < M; ++i) {
-                if constexpr (keel::IsSame<T, keel::c64>) {
-                    keel::c64 v = sp[j * M + i];
-                    dp[i * N + j] = conjugate ? keel::conj(v) : v;
-                } else {
-                    (void)conjugate;
-                    dp[i * N + j] = sp[j * M + i];
-                }
-            }
+        if constexpr (keel::IsSame<T, keel::c64>) {
+            detail::transposeComplex2D(sp, dp, M, N, conjugate);
+        } else {
+            (void)conjugate;
+            detail::transposeBytes2D(sp, dp, M, N, sizeof(T));
         }
     }
     return out;

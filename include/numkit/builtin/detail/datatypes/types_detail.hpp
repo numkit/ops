@@ -17,18 +17,7 @@
 
 
 
-namespace numkit::builtin::detail {
-// SIMD/portable cast + isfinite backend (defs in casts_{highway,portable}.cpp /
-// isfinite_{highway,portable}.cpp) — needed by the numericConstructor template below.
-void doubleToInt8 (const keel::f64 *in, keel::i8   *out, keel::usize n);
-void doubleToInt16(const keel::f64 *in, keel::i16  *out, keel::usize n);
-void doubleToInt32(const keel::f64 *in, keel::i32  *out, keel::usize n);
-void doubleToInt64(const keel::f64 *in, keel::i64  *out, keel::usize n);
-void doubleToUInt8 (const keel::f64 *in, keel::u8  *out, keel::usize n);
-void doubleToUInt16(const keel::f64 *in, keel::u16 *out, keel::usize n);
-void doubleToUInt32(const keel::f64 *in, keel::u32 *out, keel::usize n);
-void doubleToUInt64(const keel::f64 *in, keel::u64 *out, keel::usize n);
-} // namespace numkit::builtin::detail
+#include <numkit/builtin/detail/datatypes/casts.hpp>
 
 // isnan/isinf/isfinite backend lives in arithmetic → numkit::builtin::detail (C4).
 namespace numkit::builtin::detail {
@@ -48,8 +37,8 @@ T saturateCast(keel::f64 v)
     v = keel::round(v);
     constexpr keel::f64 lo = keel::as<keel::f64>(keel::Limits<T>::kMin);
     constexpr keel::f64 hi = keel::as<keel::f64>(keel::Limits<T>::kMax);
-    if (v < lo) return keel::Limits<T>::kMin;
-    if (v > hi) return keel::Limits<T>::kMax;
+    if (v <= lo) return keel::Limits<T>::kMin;
+    if (v >= hi) return keel::Limits<T>::kMax;
     return static_cast<T>(v);
 }
 
@@ -61,7 +50,8 @@ Value numericConstructor(ValueType targetType, const Value &x, keel::Allocator *
             if (x.isSingleComplex())
                 return x;
             const keel::usize n = x.numel();
-            Value r = createLike(x, ValueType::COMPLEX, mr);
+            Value r = (n == 0) ? createLike(x, ValueType::COMPLEX, mr)
+                               : createLikeUninit(x, ValueType::COMPLEX, mr);
             r.setSingleComplex(true);
             const keel::c64 *src = x.complexData();
             keel::c64 *dstC = r.complexDataMut();
@@ -75,37 +65,58 @@ Value numericConstructor(ValueType targetType, const Value &x, keel::Allocator *
             if (!x.isSingleComplex())
                 return x;
             const keel::usize n = x.numel();
-            Value r = createLike(x, ValueType::COMPLEX, mr);
+            Value r = (n == 0) ? createLike(x, ValueType::COMPLEX, mr)
+                               : createLikeUninit(x, ValueType::COMPLEX, mr);
             r.setSingleComplex(false);
-            const keel::c64 *src = x.complexData();
-            keel::c64 *dstC = r.complexDataMut();
-            for (keel::usize i = 0; i < n; ++i)
-                dstC[i] = src[i];
+            if (n > 0)
+                keel::mem_copy(r.complexDataMut(), x.complexData(), n * sizeof(keel::c64));
             return r;
         }
     }
     if (x.type() == targetType)
         return x;
+    if (x.isScalar() && targetType == ValueType::DOUBLE && !x.isComplex()) {
+        if (x.type() == ValueType::CHAR)
+            return Value::scalar(keel::as<keel::f64>(keel::as<keel::u8>(x.charData()[0])), mr);
+        return Value::scalar(x.elemAsDouble(0), mr);
+    }
     const keel::usize n = x.numel();
-    Value r = createLike(x, targetType, mr);
+    if (n == 0)
+        return createLike(x, targetType, mr);
+    Value r = createLikeUninit(x, targetType, mr);
     T *dst = static_cast<T *>(r.rawDataMut());
 
-    // SIMD fast path: double → integer target. Skips the per-element
-    // virtual dispatch through elemAsDouble. Only kicks in when source
-    // is DOUBLE and there's actual data; falls through for other source
-    // types (single, int*, logical, char) where the bulk of the cost
-    // is type-conversion not iteration.
     if constexpr (keel::IsIntegral<T>) {
-        if (x.type() == ValueType::DOUBLE && n > 0) {
+        if (x.type() == ValueType::DOUBLE) {
             const keel::f64 *src = x.doubleData();
             if constexpr (keel::IsSame<T, keel::i8>)        ::numkit::builtin::detail::doubleToInt8 (src, dst, n);
             else if constexpr (keel::IsSame<T, keel::i16>)  ::numkit::builtin::detail::doubleToInt16(src, dst, n);
             else if constexpr (keel::IsSame<T, keel::i32>)  ::numkit::builtin::detail::doubleToInt32(src, dst, n);
             else if constexpr (keel::IsSame<T, keel::i64>)  ::numkit::builtin::detail::doubleToInt64(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u8>)  ::numkit::builtin::detail::doubleToUInt8 (src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u16>) ::numkit::builtin::detail::doubleToUInt16(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u32>) ::numkit::builtin::detail::doubleToUInt32(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u64>) ::numkit::builtin::detail::doubleToUInt64(src, dst, n);
+            else if constexpr (keel::IsSame<T, keel::u8>)   ::numkit::builtin::detail::doubleToUInt8 (src, dst, n);
+            else if constexpr (keel::IsSame<T, keel::u16>)  ::numkit::builtin::detail::doubleToUInt16(src, dst, n);
+            else if constexpr (keel::IsSame<T, keel::u32>)  ::numkit::builtin::detail::doubleToUInt32(src, dst, n);
+            else if constexpr (keel::IsSame<T, keel::u64>)  ::numkit::builtin::detail::doubleToUInt64(src, dst, n);
+            return r;
+        }
+    } else if constexpr (keel::IsSame<T, keel::f64>) {
+        switch (x.type()) {
+        case ValueType::INT8:    ::numkit::builtin::detail::int8ToDouble  (x.int8Data(),    dst, n); return r;
+        case ValueType::INT16:   ::numkit::builtin::detail::int16ToDouble (x.int16Data(),   dst, n); return r;
+        case ValueType::INT32:   ::numkit::builtin::detail::int32ToDouble (x.int32Data(),   dst, n); return r;
+        case ValueType::INT64:   ::numkit::builtin::detail::int64ToDouble (x.int64Data(),   dst, n); return r;
+        case ValueType::UINT8:   ::numkit::builtin::detail::uint8ToDouble (x.uint8Data(),   dst, n); return r;
+        case ValueType::UINT16:  ::numkit::builtin::detail::uint16ToDouble(x.uint16Data(),  dst, n); return r;
+        case ValueType::UINT32:  ::numkit::builtin::detail::uint32ToDouble(x.uint32Data(),  dst, n); return r;
+        case ValueType::UINT64:  ::numkit::builtin::detail::uint64ToDouble(x.uint64Data(),  dst, n); return r;
+        case ValueType::LOGICAL: ::numkit::builtin::detail::uint8ToDouble (x.logicalData(), dst, n); return r;
+        case ValueType::CHAR:    ::numkit::builtin::detail::uint8ToDouble (reinterpret_cast<const keel::u8 *>(x.charData()), dst, n); return r;
+        case ValueType::SINGLE:  ::numkit::builtin::detail::singleToDouble(x.singleData(),  dst, n); return r;
+        default: break;
+        }
+    } else if constexpr (keel::IsSame<T, keel::f32>) {
+        if (x.type() == ValueType::DOUBLE) {
+            ::numkit::builtin::detail::doubleToSingle(x.doubleData(), dst, n);
             return r;
         }
     }

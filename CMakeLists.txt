@@ -414,7 +414,7 @@ else()
     )
 endif()
 
-file(GLOB_RECURSE NUMKIT_COMPUTE_DOMAIN_SOURCES
+file(GLOB_RECURSE NUMKIT_COMPUTE_DOMAIN_SOURCES CONFIGURE_DEPENDS
     "src/builtin/*.cpp"
     "src/linalg/*.cpp"
     "src/signal/*.cpp"

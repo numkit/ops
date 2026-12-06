@@ -21,17 +21,6 @@
 // language/datatypes/casts_{highway,portable}.cpp).
 #include "types_detail.hpp"
 
-namespace numkit::builtin::detail {
-void doubleToInt8 (const keel::f64 *in, keel::i8   *out, keel::usize n);
-void doubleToInt16(const keel::f64 *in, keel::i16  *out, keel::usize n);
-void doubleToInt32(const keel::f64 *in, keel::i32  *out, keel::usize n);
-void doubleToInt64(const keel::f64 *in, keel::i64  *out, keel::usize n);
-void doubleToUInt8 (const keel::f64 *in, keel::u8  *out, keel::usize n);
-void doubleToUInt16(const keel::f64 *in, keel::u16 *out, keel::usize n);
-void doubleToUInt32(const keel::f64 *in, keel::u32 *out, keel::usize n);
-void doubleToUInt64(const keel::f64 *in, keel::u64 *out, keel::usize n);
-} // namespace numkit::builtin::detail
-
 // Forward-declare the isnan/isinf/isfinite backend (defined in
 // math/arithmetic/isfinite_{highway,portable}.cpp — numkit::builtin::detail after C4).
 namespace numkit::builtin::detail {
