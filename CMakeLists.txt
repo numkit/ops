@@ -257,7 +257,7 @@ if(NOT TARGET stem::geom)
     FetchContent_Declare(
         stem_geom
         GIT_REPOSITORY https://github.com/stemcpp/geom.git
-        GIT_TAG        7c850b77885e66a33cbef4efa6110e1dd27b764c
+        GIT_TAG        64479fc992d0bca8114eddc8f05444d0d12d05f7
     )
     FetchContent_MakeAvailable(stem_geom)
 endif()
