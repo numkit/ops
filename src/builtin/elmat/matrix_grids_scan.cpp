@@ -24,7 +24,6 @@
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/la_solve.hpp>
 #include "datafun/cumsum.hpp"
-#include <numkit/builtin/polyfun.hpp>
 
 #include <numkit/builtin/elmat.hpp>     // flip()
 #include <numkit/builtin/ops.hpp>  // transposeNC()

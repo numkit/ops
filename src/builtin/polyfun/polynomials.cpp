@@ -13,7 +13,6 @@
 #include <stem/poly.h>
 #include <keel/ref.h>
 
-#include <numkit/builtin/elmat.hpp>  // poly_of_matrix
 #include <numkit/builtin/polyfun.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/poly_helpers.hpp>

@@ -24,7 +24,6 @@
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/la_solve.hpp>
 #include "datafun/cumsum.hpp"
-#include <numkit/builtin/polyfun.hpp>
 
 #include <numkit/builtin/elmat.hpp>     // flip()
 #include <numkit/builtin/ops.hpp>  // transposeNC()
@@ -86,82 +85,7 @@ Value eye(keel::usize rows, keel::usize cols, keel::Allocator *mr)
 // NOTE: SVD (one-sided Jacobi) migrated to toolboxes/linalg/src/decompositions.cpp.
 // Block below kept disabled until removal.
 
-// NOTE: eig family, hess, schur_sym, sylvester_sym, expm, logm_sym,
-//       sqrtm_sym migrated to toolboxes/linalg/src/{eig,matrix_functions}.cpp.
-//
-// poly_of_matrix below is the ONE exception that stays: builtin's
-// polynomials::poly_reg dispatches matrix-input to characteristic
-// polynomial via this helper, so it has to live in builtin. linalg::
-// eig_general_values has its own copy in linalg/src/eig.cpp — a small
-// DRY violation tolerated because it's a leaf helper (no other state),
-// and the alternative (publishing it from builtin to linalg via a
-// public header) trades one tiny duplication for inter-lib include
-// surface. TODO: consider promoting to toolboxes/builtin/internal/ later.
-Value poly_of_matrix(const Value &A, keel::Allocator *mr)
-{
-    if (A.dims().ndim() != 2)
-        throw Error("poly: input must be a 2D matrix",
-                    0, 0, "poly", "", "numkit:poly:notMatrix");
-    const keel::usize m = keel::as<keel::usize>(A.dims().dim(0));
-    const keel::usize n = keel::as<keel::usize>(A.dims().dim(1));
-    if (m != n)
-        throw Error("poly: matrix must be square (use poly(roots) for vector input)",
-                    0, 0, "poly", "", "numkit:poly:notSquare");
-    if (n == 0) {
-        auto out = Value::matrix(1, 1, ValueType::DOUBLE, mr);
-        out.doubleDataMut()[0] = 1.0;
-        return out;
-    }
-
-    // Souriau-Faddeev-LeVerrier: char poly p(λ) = λ^n + c[1]*λ^{n-1} + ... + c[n].
-    //   M = I, c[0] = 1
-    //   for k = 1..n:
-    //     M = A * M + c[k-1] * I       (NOT this form; see corrected below)
-    //
-    // Corrected (standard form, e.g. Faddeev 1959):
-    //   M_0 = 0  ;  c[0] = 1
-    //   for k = 1..n:
-    //     M_k = A * (M_{k-1} + c[k-1] * I)
-    //          = A * M_{k-1} + c[k-1] * A
-    //     c[k] = -trace(M_k) / k
-    // After the loop, c[1..n] are the coefficients (after the leading 1).
-
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> M(n * n, 0.0, scratch.allocator());
-    keel::Array<keel::f64> Mnext(n * n, scratch.allocator());
-
-    auto out = Value::matrix(1, n + 1, ValueType::DOUBLE, mr);
-    keel::f64 *c = out.doubleDataMut();
-    c[0] = 1.0;
-
-    const keel::f64 *Adata = A.doubleData();
-
-    for (keel::usize k = 1; k <= n; ++k) {
-        // Mnext = A * (M + c[k-1] * I)
-        //       = A * M + c[k-1] * A
-        // First: Mnext = A * M
-        keel::fill(Mnext.begin(), Mnext.end(), 0.0);
-        for (keel::usize j = 0; j < n; ++j)
-            for (keel::usize kk = 0; kk < n; ++kk) {
-                const keel::f64 mkj = M[kk + j * n];
-                if (mkj == 0.0) continue;
-                for (keel::usize i = 0; i < n; ++i)
-                    Mnext[i + j * n] += Adata[i + kk * n] * mkj;
-            }
-        // Add c[k-1] * A
-        const keel::f64 cprev = c[k - 1];
-        for (keel::usize i = 0; i < n * n; ++i)
-            Mnext[i] += cprev * Adata[i];
-
-        // c[k] = -trace(Mnext) / k
-        keel::f64 tr = 0.0;
-        for (keel::usize i = 0; i < n; ++i) tr += Mnext[i + i * n];
-        c[k] = -tr / keel::as<keel::f64>(k);
-
-        keel::swap(M, Mnext);
-    }
-    return out;
-}
+// Characteristic polynomial `poly_of_matrix` lives in `modules/linalg` (`numkit::linalg::poly_of_matrix`).
 
 // Below: dead code, kept until cleanup. All migrated to toolboxes/linalg.
 

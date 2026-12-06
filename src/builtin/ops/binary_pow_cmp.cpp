@@ -130,23 +130,72 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
             }
             return outC;
         }
-        // General square matrix: eigendecomposition A = V * D * V^-1 => A^b = (V * D^b) / V
-        auto [V, D] = ::numkit::linalg::eig_general_VD(a, p);
-        Value Vc = Value::matrix(R, R, ValueType::COMPLEX, p);
-        keel::c64 *vcd = Vc.complexDataMut();
-        const bool vIsCplx = V.isComplex();
-        const bool dIsCplx = D.isComplex();
-        for (keel::usize j = 0; j < R; ++j) {
-            keel::c64 dj = dIsCplx ? D.complexElem(j + j * R) : keel::c64(D.elemAsDouble(j + j * R), 0.0);
-            keel::c64 dp = (!dIsCplx && !bCplx && dj.real() >= 0.0)
-                             ? keel::c64(keel::pow(dj.real(), bs), 0.0)
-                             : keel::pow(dj, expC);
-            for (keel::usize i = 0; i < R; ++i) {
-                keel::c64 vij = vIsCplx ? V.complexElem(i + j * R) : keel::c64(V.elemAsDouble(i + j * R), 0.0);
-                vcd[i + j * R] = vij * dp;
+        // General square matrix: Schur + eigenvector solve via keel::linalg => A^b = (V * D^b) / V
+        keel::ArenaTemp scratch = keel::get_scratch(p);
+        keel::Allocator *sa = scratch.allocator();
+        keel::Array<keel::c64> Ac(R * R, sa);
+        if (aCplx) {
+            keel::copy_n(a.complexData(), R * R, Ac.data());
+        } else {
+            for (keel::usize k = 0; k < R * R; ++k) Ac[k] = keel::c64(a.elemAsDouble(k), 0.0);
+        }
+        bool isHermitian = true;
+        for (keel::usize j = 0; j < R && isHermitian; ++j) {
+            if (Ac[j + j * R].imag() != 0.0) { isHermitian = false; break; }
+            for (keel::usize i = j + 1; i < R; ++i) {
+                const keel::c64 u = Ac[i + j * R];
+                const keel::c64 v = Ac[j + i * R];
+                if (u.real() != v.real() || u.imag() != -v.imag()) { isHermitian = false; break; }
             }
         }
-        Value res = mrdivide(Vc, V, p);
+        keel::Array<keel::c64> Uc(R * R, sa);
+        keel::Array<keel::c64> Tc(R * R, sa);
+        if (!keel::linalg::schur_complex(
+                keel::MatRef<keel::c64>(Ac.as_ref(), R, R),
+                keel::MutMatRef<keel::c64>({Uc.data(), R * R}, R, R),
+                keel::MutMatRef<keel::c64>({Tc.data(), R * R}, R, R),
+                p).is_ok()) {
+            throw Error("mpower: Schur iteration failed to converge", 0, 0, "power", "", "numkit:power:noConverge");
+        }
+        Value res;
+        if (isHermitian) {
+            keel::Array<keel::c64> Vd(R * R, sa);
+            for (keel::usize j = 0; j < R; ++j) {
+                const keel::f64 lam = Tc[j + j * R].real();
+                const keel::c64 dp = (!aCplx && !bCplx && lam >= 0.0)
+                                       ? keel::c64(keel::pow(lam, bs), 0.0)
+                                       : keel::pow(keel::c64(lam, 0.0), expC);
+                for (keel::usize i = 0; i < R; ++i) Vd[i + j * R] = Uc[i + j * R] * dp;
+            }
+            res = Value::matrix(R, R, ValueType::COMPLEX, p);
+            keel::linalg::blas::gemm(
+                keel::linalg::MatrixTranspose::NoTrans,
+                keel::linalg::MatrixTranspose::ConjTrans,
+                R, R, R, keel::c64(1.0, 0.0),
+                Vd.data(), R, Uc.data(), R,
+                keel::c64(0.0, 0.0), res.complexDataMut(), R);
+        } else {
+            Value V = Value::matrix(R, R, ValueType::COMPLEX, p);
+            Value Vc = Value::matrix(R, R, ValueType::COMPLEX, p);
+            keel::Array<keel::c64> evals(R, sa);
+            (void)keel::linalg::schur_eigenvectors_complex(
+                keel::MatRef<keel::c64>(Uc.as_ref(), R, R),
+                keel::MatRef<keel::c64>(Tc.as_ref(), R, R),
+                keel::MutArrayRef<keel::c64>(evals.data(), R),
+                keel::MutMatRef<keel::c64>{},
+                keel::MutMatRef<keel::c64>({V.complexDataMut(), R * R}, R, R),
+                p);
+            const keel::c64 *vd = V.complexData();
+            keel::c64 *vcd = Vc.complexDataMut();
+            for (keel::usize j = 0; j < R; ++j) {
+                const keel::c64 dj = evals[j];
+                const keel::c64 dp = (!bCplx && dj.imag() == 0.0 && dj.real() >= 0.0)
+                                       ? keel::c64(keel::pow(dj.real(), bs), 0.0)
+                                       : keel::pow(dj, expC);
+                for (keel::usize i = 0; i < R; ++i) vcd[i + j * R] = vd[i + j * R] * dp;
+            }
+            res = mrdivide(Vc, V, p);
+        }
         if (!aCplx && !bCplx && res.isComplex()) {
             const keel::c64 *rc = res.complexData();
             keel::f64 maxRe = 0.0, maxIm = 0.0;

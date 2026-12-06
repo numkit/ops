@@ -21,7 +21,7 @@
 #include <numkit/ops/la_solve.hpp>
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/compare.hpp>
-#include <numkit/linalg/eig.hpp>
+#include <keel/linalg.h>
 
 
 #include "binary_ops_detail.hpp"

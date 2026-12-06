@@ -265,7 +265,6 @@ endif()
 set(NUMKIT_OPS_SOURCES
     src/rng/matlab_mt19937.cpp
     src/rng/rng.cpp
-    src/kernels/quantile_select.cpp
     src/kernels/kernels.cpp
     src/fused/fused_complex.cpp
     src/fused/fused_scalar.cpp
@@ -296,7 +295,6 @@ endif()
 
 file(GLOB_RECURSE NUMKIT_COMPUTE_DOMAIN_SOURCES CONFIGURE_DEPENDS
     "src/builtin/*.cpp"
-    "src/linalg/*.cpp"
 )
 if(NOT NUMKIT_WITH_SIMD)
     list(FILTER NUMKIT_COMPUTE_DOMAIN_SOURCES EXCLUDE REGEX ".*_highway\\.cpp$")
@@ -324,7 +322,6 @@ target_include_directories(numkit_ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/polyfun
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/specfun
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/linalg/detail
 )
 
 target_link_libraries(numkit_ops

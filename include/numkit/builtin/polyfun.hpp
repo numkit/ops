@@ -93,18 +93,8 @@ struct PadeCoef {
 /// @param A Square matrix.
 /// @param mr Memory resource for allocations (nullptr for default).
 /// @return Square matrix result of polynomial evaluation.
-/// @see polyval, poly_of_matrix
+/// @see polyval
 Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr = nullptr);
-
-/// @brief Characteristic polynomial of square matrix (`poly_of_matrix(A)`).
-///
-/// Computes coefficients of `det(s*I - A)`.
-///
-/// @param A Square matrix.
-/// @param mr Memory resource for allocations (nullptr for default).
-/// @return Row vector containing characteristic polynomial coefficients.
-/// @see poly, roots, polyvalm
-Value poly_of_matrix(const Value &A, keel::Allocator *mr = nullptr);
 
 /// @brief Padé approximation of time delay (`[num, den] = padecoef(T, N)`).
 ///

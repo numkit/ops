@@ -6,6 +6,7 @@
 #include <keel/memory.h>
 #include <keel/arena.h>
 #include <keel/array.h>
+#include <keel/linalg.h>
 #include <stem/specfun.h>
 #include <numkit/builtin/specfun.hpp>
 #include <numkit/value/value.hpp>
@@ -250,79 +251,26 @@ Value symrcm(const Value &s, keel::Allocator *mr)
         return Value::matrix(1, 0, ValueType::DOUBLE, mr);
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::Array<keel::usize>> adj(scratch.allocator());
-    adj.reserve(n);
-    for (keel::usize i = 0; i < n; ++i)
-        adj.push_back(keel::Array<keel::usize>(scratch.allocator()));
-
-    for (keel::usize i = 0; i < n; ++i) {
-        for (keel::usize j = 0; j < n; ++j) {
-            if (i == j) continue;
-            bool nonz = false;
-            if (s.type() == ValueType::COMPLEX) {
-                auto v1 = s.complexData()[j * n + i];
-                auto v2 = s.complexData()[i * n + j];
-                nonz = (v1.real() != 0.0 || v1.imag() != 0.0 || v2.real() != 0.0 || v2.imag() != 0.0);
-            } else {
-                nonz = (s.elemAsDouble(j * n + i) != 0.0 || s.elemAsDouble(i * n + j) != 0.0);
-            }
-            if (nonz)
-                adj[i].push_back(j);
-        }
+    keel::Array<keel::u8> mask(n * n, 0u, scratch.allocator());
+    if (s.type() == ValueType::COMPLEX) {
+        const keel::c64 *cd = s.complexData();
+        for (keel::usize k = 0; k < n * n; ++k)
+            mask[k] = (cd[k].real() != 0.0 || cd[k].imag() != 0.0) ? 1u : 0u;
+    } else {
+        for (keel::usize k = 0; k < n * n; ++k)
+            mask[k] = (s.elemAsDouble(k) != 0.0) ? 1u : 0u;
     }
 
-    // Sort adj[i] by degree (ascending), tie-break by node index
-    for (keel::usize i = 0; i < n; ++i) {
-        keel::sort(adj[i].begin(), adj[i].end(), [&](keel::usize u, keel::usize v) {
-            if (adj[u].size() != adj[v].size())
-                return adj[u].size() < adj[v].size();
-            return u < v;
-        });
-    }
-
-    auto visited = keel::Array<keel::u8>(n, 0, scratch.allocator());
-    auto order = keel::Array<keel::usize>(scratch.allocator());
-    order.reserve(n);
-
-    for (keel::usize startCand = 0; startCand < n; ++startCand) {
-        if (visited[startCand]) continue;
-
-        keel::usize start = startCand;
-        for (keel::usize i = startCand + 1; i < n; ++i) {
-            if (!visited[i] && adj[i].size() < adj[start].size()) {
-                start = i;
-            }
-        }
-
-        auto comp = keel::Array<keel::usize>(scratch.allocator());
-        auto queue = keel::Array<keel::usize>(scratch.allocator());
-        keel::usize head = 0;
-
-        visited[start] = 1;
-        queue.push_back(start);
-        comp.push_back(start);
-
-        while (head < queue.size()) {
-            keel::usize u = queue[head++];
-            for (keel::usize v : adj[u]) {
-                if (!visited[v]) {
-                    visited[v] = 1;
-                    queue.push_back(v);
-                    comp.push_back(v);
-                }
-            }
-        }
-
-        // Reverse the component BFS order
-        keel::reverse(comp.begin(), comp.end());
-        for (keel::usize node : comp)
-            order.push_back(node);
-    }
+    keel::Array<keel::usize> order(n, scratch.allocator());
+    (void)keel::linalg::symrcm_order(
+        keel::MatRef<keel::u8>(mask.as_ref(), n, n),
+        keel::MutArrayRef<keel::usize>(order.data(), n),
+        scratch.allocator());
 
     auto out = Value::matrix(1, n, ValueType::DOUBLE, mr);
     keel::f64 *p = out.doubleDataMut();
     for (keel::usize i = 0; i < n; ++i)
-        p[i] = keel::as<keel::f64>(order[i] + 1);
+        p[i] = keel::as<keel::f64>(order[i] + 1u);
     return out;
 }
 
