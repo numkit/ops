@@ -261,6 +261,135 @@ inline Value dispatchTryDomainSimdCxUnary(const Value &x, Value *hint,
     return dispatchTryDomainUnary(x, hint, tryF32, tryF64, inDomScalar, s64Fn, realToCxFn, cxScalarFn, mr);
 }
 
+inline constexpr keel::usize kVmathBroadcastTile = 256u;
+inline constexpr keel::usize kVmathBroadcastParThreshold = 8192u;
+
+template <typename T, typename BinFn>
+inline void runVmathSpan(BinFn binFn,
+                         const T *pa, keel::usize stA,
+                         const T *pb, keel::usize stB,
+                         T *dst, keel::usize n)
+{
+    if (n == 0u) return;
+    if (stA != 0u && stB != 0u) {
+        binFn(pa, pb, dst, n);
+        return;
+    }
+    if (stA == 0u && stB == 0u) {
+        const T a0 = pa[0];
+        const T b0 = pb[0];
+        T out0{};
+        binFn(&a0, &b0, &out0, 1u);
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = out0;
+        return;
+    }
+    alignas(64) T sBuf[kVmathBroadcastTile];
+    const keel::usize fillN = keel::min(n, kVmathBroadcastTile);
+    if (stB == 0u) {
+        const T sb = pb[0];
+        for (keel::usize i = 0u; i < fillN; ++i) sBuf[i] = sb;
+        for (keel::usize k = 0u; k < n; k += kVmathBroadcastTile) {
+            const keel::usize len = keel::min(kVmathBroadcastTile, n - k);
+            binFn(pa + k, sBuf, dst + k, len);
+        }
+    } else {
+        const T sa = pa[0];
+        for (keel::usize i = 0u; i < fillN; ++i) sBuf[i] = sa;
+        for (keel::usize k = 0u; k < n; k += kVmathBroadcastTile) {
+            const keel::usize len = keel::min(kVmathBroadcastTile, n - k);
+            binFn(sBuf, pb + k, dst + k, len);
+        }
+    }
+}
+
+template <typename T, typename BinFn>
+inline Value runVmathBroadcastTyped(const Value &aShape, const T *pa,
+                                    const Value &bShape, const T *pb,
+                                    ValueType outVT, BinFn binFn, keel::Allocator *mr)
+{
+    if (!aShape.isScalar() && !bShape.isScalar() && aShape.dims() == bShape.dims()) {
+        if (aShape.numel() == 0u)
+            return createLike(aShape, outVT, mr);
+        Value r = createLikeUninit(aShape, outVT, mr);
+        binFn(pa, pb, static_cast<T *>(r.rawDataMut()), aShape.numel());
+        return r;
+    }
+    if (aShape.isEmpty() || bShape.isEmpty())
+        return emptyResultForBinary(aShape, bShape, outVT, mr);
+
+    Dims outD;
+    validateBroadcastDimsOrThrow(aShape, bShape, outD, "line 265");
+    Value r = createForDimsUninit(outD, outVT, mr);
+    T *dst = static_cast<T *>(r.rawDataMut());
+    const CoalescedBroadcastND cb = coalesceBroadcastND(aShape.dims(), bShape.dims(), outD);
+    if (cb.ndim == 0) {
+        binFn(pa, pb, dst, 1u);
+        return r;
+    }
+    const keel::usize N0  = cb.dim[0];
+    const keel::usize sA0 = cb.strideA[0];
+    const keel::usize sB0 = cb.strideB[0];
+    if (cb.ndim == 1) {
+        if (N0 >= kVmathBroadcastParThreshold) {
+            numkit::detail::parallel_for(N0, kVmathBroadcastParThreshold,
+                [=](keel::usize s, keel::usize e) {
+                    runVmathSpan<T>(binFn, pa + s * sA0, sA0, pb + s * sB0, sB0, dst + s, e - s);
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+        } else {
+            runVmathSpan<T>(binFn, pa, sA0, pb, sB0, dst, N0);
+        }
+        return r;
+    }
+    if (cb.ndim == 2) {
+        const keel::usize N1  = cb.dim[1];
+        const keel::usize sA1 = cb.strideA[1];
+        const keel::usize sB1 = cb.strideB[1];
+        const keel::usize total = N0 * N1;
+        const keel::usize thresh = (total >= kVmathBroadcastParThreshold && N1 >= 2u) ? 2u : (N1 + 1u);
+        numkit::detail::parallel_for(N1, thresh,
+            [=](keel::usize c0, keel::usize c1) {
+                for (keel::usize c = c0; c < c1; ++c) {
+                    runVmathSpan<T>(binFn, pa + c * sA1, sA0, pb + c * sB1, sB0, dst + c * N0, N0);
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return r;
+    }
+
+    keel::usize outerCount = 1u;
+    for (keel::i32 k = 1; k < cb.ndim; ++k) outerCount *= cb.dim[k];
+    const keel::usize total = outerCount * N0;
+    const keel::usize thresh = (total >= kVmathBroadcastParThreshold && outerCount >= 2u) ? 2u : (outerCount + 1u);
+    numkit::detail::parallel_for(outerCount, thresh,
+        [=](keel::usize u0, keel::usize u1) {
+            keel::usize coords[Dims::kMaxRank];
+            keel::usize rem = u0;
+            keel::usize aOff = 0u, bOff = 0u;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                const keel::usize idx = rem % cb.dim[k];
+                rem /= cb.dim[k];
+                coords[k] = idx;
+                aOff += idx * cb.strideA[k];
+                bOff += idx * cb.strideB[k];
+            }
+            for (keel::usize u = u0; u < u1; ++u) {
+                runVmathSpan<T>(binFn, pa + aOff, sA0, pb + bOff, sB0, dst + u * N0, N0);
+                for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                    ++coords[k];
+                    aOff += cb.strideA[k];
+                    bOff += cb.strideB[k];
+                    if (coords[k] < cb.dim[k]) break;
+                    aOff -= coords[k] * cb.strideA[k];
+                    bOff -= coords[k] * cb.strideB[k];
+                    coords[k] = 0u;
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+    return r;
+}
+
 template <typename F32BinFn, typename F64BinFn, typename ScalarBinFn>
 inline Value dispatchRealBinarySameOrBroadcast(const Value &a, const Value &b,
                                                F32BinFn f32Bin, F64BinFn f64Bin,
@@ -270,21 +399,27 @@ inline Value dispatchRealBinarySameOrBroadcast(const Value &a, const Value &b,
         if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
             if (a.isScalar() && b.isScalar())
                 return Value::scalar(scalarBin(a.toScalar(), b.toScalar()), mr);
-            if (!a.isScalar() && !b.isScalar() && a.dims() == b.dims()) {
-                if (a.numel() == 0)
-                    return createLike(a, ValueType::DOUBLE, mr);
-                Value r = createLikeUninit(a, ValueType::DOUBLE, mr);
-                f64Bin(a.doubleData(), b.doubleData(), r.doubleDataMut(), a.numel());
-                return r;
+            return runVmathBroadcastTyped<keel::f64>(
+                a, a.doubleData(), b, b.doubleData(), ValueType::DOUBLE, f64Bin, mr);
+        }
+        const bool aSng = (a.type() == ValueType::SINGLE);
+        const bool bSng = (b.type() == ValueType::SINGLE);
+        if ((aSng && bSng) ||
+            (aSng && b.type() == ValueType::DOUBLE && b.isScalar()) ||
+            (bSng && a.type() == ValueType::DOUBLE && a.isScalar())) {
+            if (a.isScalar() && b.isScalar()) {
+                Value sr = Value::matrixUninit(1u, 1u, ValueType::SINGLE, mr);
+                const keel::f32 af = keel::as<keel::f32>(a.toScalar());
+                const keel::f32 bf = keel::as<keel::f32>(b.toScalar());
+                f32Bin(&af, &bf, sr.singleDataMut(), 1u);
+                return sr;
             }
-        } else if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-            if (a.dims() == b.dims()) {
-                if (a.numel() == 0)
-                    return createLike(a, ValueType::SINGLE, mr);
-                Value r = createLikeUninit(a, ValueType::SINGLE, mr);
-                f32Bin(a.singleData(), b.singleData(), r.singleDataMut(), a.numel());
-                return r;
-            }
+            const keel::f32 saTmp = (!aSng) ? keel::as<keel::f32>(a.toScalar()) : 0.0f;
+            const keel::f32 sbTmp = (!bSng) ? keel::as<keel::f32>(b.toScalar()) : 0.0f;
+            const keel::f32 *pa = aSng ? a.singleData() : &saTmp;
+            const keel::f32 *pb = bSng ? b.singleData() : &sbTmp;
+            return runVmathBroadcastTyped<keel::f32>(
+                a, pa, b, pb, ValueType::SINGLE, f32Bin, mr);
         }
     }
     return elementwiseDouble(a, b, scalarBin, mr);

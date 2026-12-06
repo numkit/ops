@@ -809,14 +809,10 @@ SphTriple cart2sph(const Value &x, const Value &y, const Value &z, keel::Allocat
             return {keel::move(az), keel::move(el), keel::move(r)};
         }
     }
-    Value az = elementwiseDouble(y, x,
-        [](keel::f64 yy, keel::f64 xx) { return keel::atan2(yy + 0.0, xx + 0.0); }, mr);
-    Value rxy = elementwiseDouble(x, y,
-        [](keel::f64 xx, keel::f64 yy) { return keel::hypot(xx, yy); }, mr);
-    Value el = elementwiseDouble(z, rxy,
-        [](keel::f64 zz, keel::f64 rr) { return keel::atan2(zz + 0.0, rr + 0.0); }, mr);
-    Value r = elementwiseDouble(rxy, z,
-        [](keel::f64 rxy_v, keel::f64 zz) { return keel::hypot(rxy_v, zz); }, mr);
+    Value az  = atan2(y, x, mr);
+    Value rxy = hypot(x, y, mr);
+    Value el  = atan2(z, rxy, mr);
+    Value r   = hypot(rxy, z, mr);
     return {keel::move(az), keel::move(el), keel::move(r)};
 }
 

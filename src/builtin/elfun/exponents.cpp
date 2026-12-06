@@ -235,6 +235,40 @@ NUMKIT_DEFINE_UNARY_FORWARDER(realsqrt)
 
 Value pow2(const Value &f, const Value &e, keel::Allocator *mr)
 {
+    if (!f.isEmpty() && !e.isEmpty() && !f.isComplex() && !e.isComplex() && e.isScalar()) {
+        const keel::f64 ef = keel::floor(e.toScalar());
+        if (f.type() == ValueType::DOUBLE && e.type() == ValueType::DOUBLE &&
+            ef >= -1021.0 && ef <= 1022.0) {
+            const keel::f64 scale = keel::ldexp(1.0, keel::as<keel::i32>(ef));
+            if (f.isScalar())
+                return Value::scalar(f.toScalar() * scale, mr);
+            Value r = createLikeUninit(f, ValueType::DOUBLE, mr);
+            const keel::f64 *src = f.doubleData();
+            keel::f64 *dst = r.doubleDataMut();
+            const keel::usize n = f.numel();
+            numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+                [=](keel::usize s, keel::usize end) {
+                    for (keel::usize i = s; i < end; ++i) dst[i] = src[i] * scale;
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+            return r;
+        }
+        if (f.type() == ValueType::SINGLE &&
+            (e.type() == ValueType::SINGLE || e.type() == ValueType::DOUBLE) &&
+            ef >= -125.0 && ef <= 126.0) {
+            const keel::f32 scale = keel::as<keel::f32>(keel::ldexp(1.0, keel::as<keel::i32>(ef)));
+            Value r = createLikeUninit(f, ValueType::SINGLE, mr);
+            const keel::f32 *src = f.singleData();
+            keel::f32 *dst = r.singleDataMut();
+            const keel::usize n = f.numel();
+            numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+                [=](keel::usize s, keel::usize end) {
+                    for (keel::usize i = s; i < end; ++i) dst[i] = src[i] * scale;
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+            return r;
+        }
+    }
     return elementwiseDouble(f, e,
         [](keel::f64 ff, keel::f64 ee) {
             return keel::ldexp(ff, keel::as<keel::i32>(keel::floor(ee)));

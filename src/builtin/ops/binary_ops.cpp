@@ -780,8 +780,15 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
             a, b, [](const keel::c64 &x, const keel::c64 &y) { return keel::pow(x, y); }, p);
     }
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (b.isScalar() && b.toScalar() == 2.0)
-            return times(a, a, p);
+        if (b.isScalar()) {
+            const keel::f64 e = b.toScalar();
+            if (e == 1.0)  return a;
+            if (e == 2.0)  return times(a, a, p);
+            if (e == 3.0)  return times(times(a, a, p), a, p);
+            if (e == 4.0)  { Value sq = times(a, a, p); return times(sq, sq, p); }
+            if (e == -1.0) return rdivide(Value::scalar(1.0, p), a, p);
+            if (e == -2.0) { Value sq = times(a, a, p); return rdivide(Value::scalar(1.0, p), sq, p); }
+        }
         if (powNeedsComplex(a, b)) {
             Value ca = a, cb = b;
             ca.promoteToComplex(p);
@@ -790,8 +797,24 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
         }
         if (!(a.isScalar() && b.isScalar())) {
             if (b.isScalar()) {
+                const keel::f64 e = b.toScalar();
+                if (e == 0.5) {
+                    auto r = createLikeUninit(a, ValueType::DOUBLE, p);
+                    keel::vmath::sqrt(a.doubleData(), r.doubleDataMut(), a.numel());
+                    return r;
+                }
+                if (e == -0.5) {
+                    auto r = createLikeUninit(a, ValueType::DOUBLE, p);
+                    keel::vmath::sqrt(a.doubleData(), r.doubleDataMut(), a.numel());
+                    return rdivide(Value::scalar(1.0, p), r, p);
+                }
+                if (e == (1.0 / 3.0)) {
+                    auto r = createLikeUninit(a, ValueType::DOUBLE, p);
+                    keel::vmath::cbrt(a.doubleData(), r.doubleDataMut(), a.numel());
+                    return r;
+                }
                 auto r = createLikeUninit(a, ValueType::DOUBLE, p);
-                keel::vmath::pow_scalar(a.doubleData(), b.toScalar(), r.doubleDataMut(), a.numel());
+                keel::vmath::pow_scalar(a.doubleData(), e, r.doubleDataMut(), a.numel());
                 return r;
             }
             if (a.isScalar()) {
@@ -809,8 +832,40 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
     }
     if (a.type() == ValueType::SINGLE
         && (b.type() == ValueType::DOUBLE || b.type() == ValueType::SINGLE)
-        && b.isScalar() && b.toScalar() == 2.0) {
-        return times(a, a, p);
+        && b.isScalar()) {
+        const keel::f64 e = b.toScalar();
+        if (e == 1.0)  return a;
+        if (e == 2.0)  return times(a, a, p);
+        if (e == 3.0)  return times(times(a, a, p), a, p);
+        if (e == 4.0)  { Value sq = times(a, a, p); return times(sq, sq, p); }
+        if (!a.isScalar()) {
+            const keel::f32 ef = keel::as<keel::f32>(e);
+            if (e == keel::floor(e)) {
+                auto r = createLikeUninit(a, ValueType::SINGLE, p);
+                keel::vmath::pow_scalar(a.singleData(), ef, r.singleDataMut(), a.numel());
+                return r;
+            }
+            if (e == 0.5) {
+                auto r = createLikeUninit(a, ValueType::SINGLE, p);
+                if (keel::vmath::try_sqrt(a.singleData(), r.singleDataMut(), a.numel()))
+                    return r;
+            }
+        }
+    }
+    if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE
+        && !a.isScalar() && !b.isScalar() && a.dims() == b.dims()) {
+        // Fast SIMD f32 pow when all bases >= 0
+        const keel::f32 *af = a.singleData();
+        bool allNonNeg = true;
+        const keel::usize n = a.numel();
+        for (keel::usize i = 0; i < n; ++i) {
+            if (af[i] < 0.0f) { allNonNeg = false; break; }
+        }
+        if (allNonNeg) {
+            auto r = createLikeUninit(a, ValueType::SINGLE, p);
+            keel::vmath::pow(af, b.singleData(), r.singleDataMut(), n);
+            return r;
+        }
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) -> decltype(x) {

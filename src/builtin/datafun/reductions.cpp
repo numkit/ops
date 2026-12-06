@@ -499,7 +499,11 @@ Value max(const Value &a, const Value &b, keel::Allocator *mr)
     // integers stay; mixed-class integers throw).
     {
         auto r = dispatchIntegerBinaryOp(a, b,
-            [](auto x, auto y) { return x > y ? x : y; }, p);
+            [](auto x, auto y) {
+                using T = decltype(x);
+                if constexpr (keel::IsFloatingPoint<T>) return keel::fmax(x, y);
+                else return x > y ? x : y;
+            }, p);
         if (!r.isUnset()) return r;
     }
     // fmax (not std::max) ignores NaN like MATLAB: max([NaN 6],[5 7]) = [5 7]
@@ -518,7 +522,11 @@ Value min(const Value &a, const Value &b, keel::Allocator *mr)
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b,
-            [](auto x, auto y) { return x < y ? x : y; }, p);
+            [](auto x, auto y) {
+                using T = decltype(x);
+                if constexpr (keel::IsFloatingPoint<T>) return keel::fmin(x, y);
+                else return x < y ? x : y;
+            }, p);
         if (!r.isUnset()) return r;
     }
     return elementwiseDouble(a, b, fn, p);
