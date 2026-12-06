@@ -16,89 +16,51 @@
 
 #include <keel/core.h>
 #include <keel/math.h>
+#include <keel/vmath.h>
 #include <numkit/ops/fused/fused_kernels.hpp>
+#include <numkit/ops/parallel_for.hpp>
 
 
 namespace numkit::ops {
+
+namespace {
+
+constexpr keel::usize kCxTile = 256u;
 
 // The inner of a complex f(inner): affine (genuine complex multiply, for the
 // product-coefficient kinds) or a pure shift/neg (scale is exactly ±1 → add or
 // negate, NOT a complex mul by (±1+0i), which would make 0*Inf=NaN and diverge
 // from the per-op bare add/sub on a non-finite z).
-static inline keel::c64 cxInner(const keel::c64 &z, const keel::c64 &scale, const keel::c64 &offset,
-                         bool affine) {
+inline keel::c64 cxInner(const keel::c64 &z, const keel::c64 &scale, const keel::c64 &offset,
+                         bool affine) noexcept {
     if (affine) return scale * z + offset;
     return (scale.real() > 0.0 ? z : -z) + offset;
 }
 
-void fusedAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = scale * x[i] + offset;
+inline void applyTransCxTile(TransAffineFn fn, const keel::c64 *in, keel::c64 *out, keel::usize blk) noexcept {
+    switch (fn) {
+        case TransAffineFn::Exp:   keel::vmath::exp<keel::c64>(in, out, blk);   return;
+        case TransAffineFn::Expm1: keel::vmath::expm1<keel::c64>(in, out, blk); return;
+        case TransAffineFn::Log:   keel::vmath::log<keel::c64>(in, out, blk);   return;
+        case TransAffineFn::Log2:  keel::vmath::log2<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Log10: keel::vmath::log10<keel::c64>(in, out, blk); return;
+        case TransAffineFn::Log1p: keel::vmath::log1p<keel::c64>(in, out, blk); return;
+        case TransAffineFn::Sin:   keel::vmath::sin<keel::c64>(in, out, blk);   return;
+        case TransAffineFn::Cos:   keel::vmath::cos<keel::c64>(in, out, blk);   return;
+        case TransAffineFn::Tan:   keel::vmath::tan<keel::c64>(in, out, blk);   return;
+        case TransAffineFn::Tanh:  keel::vmath::tanh<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Sinh:  keel::vmath::sinh<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Cosh:  keel::vmath::cosh<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Atan:  keel::vmath::atan<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Asinh: keel::vmath::asinh<keel::c64>(in, out, blk); return;
+        case TransAffineFn::Asin:  keel::vmath::asin<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Acos:  keel::vmath::acos<keel::c64>(in, out, blk);  return;
+        case TransAffineFn::Acosh: keel::vmath::acosh<keel::c64>(in, out, blk); return;
+        case TransAffineFn::Atanh: keel::vmath::atanh<keel::c64>(in, out, blk); return;
+    }
 }
 
-void fusedAxpbyCx(const keel::c64 *x, keel::c64 a, const keel::c64 *y, keel::c64 b, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = a * x[i] + b * y[i];
-}
-
-void fusedShiftScaleMulCx(const keel::c64 *x, keel::c64 sub, keel::c64 mul, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = (x[i] - sub) * mul;
-}
-
-void fusedShiftScaleDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = (x[i] - sub) / div;
-}
-
-// z.^2 on a COMPLEX base is std::pow(z, 2) in nk (the .^2 == z.*z fast-path
-// is real-only — for complex, elementPower takes the std::pow branch), so the
-// complex square mirrors that, NOT v*v (std::pow(z,2) != z*z for complex).
-void fusedSqAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
-                     keel::c64 *out, keel::usize n) {
-    const keel::c64 two(2.0, 0.0);
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::pow(cxInner(x[i], scale, offset, affine), two);
-}
-
-void fusedSqDiffCx(const keel::c64 *x, const keel::c64 *y, keel::c64 *out, keel::usize n) {
-    const keel::c64 two(2.0, 0.0);
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::pow(x[i] - y[i], two);
-}
-
-// (z-c).^2 / (c-z).^2 — `rev` picks the subtract order. pow(-w,2) != pow(w,2)
-// for complex (branch), so order is preserved (not folded like a real square).
-void fusedSqDiffScalarCx(const keel::c64 *z, keel::c64 c, bool rev, keel::c64 *out, keel::usize n) {
-    const keel::c64 two(2.0, 0.0);
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::pow(rev ? c - z[i] : z[i] - c, two);
-}
-
-void fusedSqrtSumSqCx(const keel::c64 *x, const keel::c64 *y, keel::c64 *out, keel::usize n) {
-    const keel::c64 two(2.0, 0.0);
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::sqrt(keel::pow(x[i], two) + keel::pow(y[i], two));
-}
-
-void fusedSqShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
-    const keel::c64 two(2.0, 0.0);
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::pow((x[i] - sub) / div, two);
-}
-
-void fusedSqrtAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
-                       keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::sqrt(cxInner(x[i], scale, offset, affine));
-}
-
-void fusedSqrtShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = keel::sqrt((x[i] - sub) / div);
-}
-
-// floor/ceil/fix/round on a COMPLEX value apply the scalar rounder to the real
-// and imaginary parts INDEPENDENTLY (MATLAB R2025b; nk's per-op
-// roundLikeDispatch does Complex(scalar(re), scalar(im)) with the SAME std::
-// functions). Mirrors that exactly → bit-identical to the unfused per-op result.
-// (Sqrt is whole-complex, not component-wise — it has its own kernel.)
-static inline keel::f64 roundLikeCxScalar(UnaryAffineFn fn, keel::f64 d) {
+inline keel::f64 roundLikeCxScalar(UnaryAffineFn fn, keel::f64 d) noexcept {
     switch (fn) {
         case UnaryAffineFn::Floor: return keel::floor(d);
         case UnaryAffineFn::Ceil:  return keel::ceil(d);
@@ -109,92 +71,248 @@ static inline keel::f64 roundLikeCxScalar(UnaryAffineFn fn, keel::f64 d) {
     return d;
 }
 
+} // namespace
+
+void fusedAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) out[i] = scale * x[i] + offset;
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedAxpbyCx(const keel::c64 *x, keel::c64 a, const keel::c64 *y, keel::c64 b, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::vmath::linear_comb<keel::c64>(a, x + s, b, y + s, out + s, e - s);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedShiftScaleMulCx(const keel::c64 *x, keel::c64 sub, keel::c64 mul, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) out[i] = (x[i] - sub) * mul;
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedShiftScaleDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) out[i] = (x[i] - sub) / div;
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedSqAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
+                     keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = cxInner(x[i], scale, offset, affine);
+                out[i] = v * v;
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedSqDiffCx(const keel::c64 *x, const keel::c64 *y, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = x[i] - y[i];
+                out[i] = v * v;
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedSqDiffScalarCx(const keel::c64 *z, keel::c64 c, bool rev, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = rev ? (c - z[i]) : (z[i] - c);
+                out[i] = v * v;
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedSqrtSumSqCx(const keel::c64 *x, const keel::c64 *y, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kTranscendentalThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k) {
+                    const keel::c64 vx = x[base + k];
+                    const keel::c64 vy = y[base + k];
+                    tile[k] = vx * vx + vy * vy;
+                }
+                keel::vmath::sqrt<keel::c64>(tile, out + base, blk);
+            }
+        });
+}
+
+void fusedSqShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = (x[i] - sub) / div;
+                out[i] = v * v;
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void fusedSqrtAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
+                       keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kTranscendentalThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = cxInner(x[base + k], scale, offset, affine);
+                keel::vmath::sqrt<keel::c64>(tile, out + base, blk);
+            }
+        });
+}
+
+void fusedSqrtShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::c64 *out, keel::usize n) {
+    numkit::detail::parallel_for(n, numkit::detail::kTranscendentalThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = (x[base + k] - sub) / div;
+                keel::vmath::sqrt<keel::c64>(tile, out + base, blk);
+            }
+        });
+}
+
 void fusedRoundLikeAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
                             UnaryAffineFn fn, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) {
-        const keel::c64 v = cxInner(x[i], scale, offset, affine);
-        out[i] = keel::c64(roundLikeCxScalar(fn, v.real()), roundLikeCxScalar(fn, v.imag()));
-    }
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = cxInner(x[i], scale, offset, affine);
+                out[i] = keel::c64(roundLikeCxScalar(fn, v.real()), roundLikeCxScalar(fn, v.imag()));
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 void fusedRoundLikeShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, UnaryAffineFn fn,
                               keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) {
-        const keel::c64 v = (x[i] - sub) / div;
-        out[i] = keel::c64(roundLikeCxScalar(fn, v.real()), roundLikeCxScalar(fn, v.imag()));
-    }
-}
-
-// Per-element complex transcendental, mirroring nk's complex op for each fn
-// (the complexOp lambdas in trig/exp_log): mostly std::F(z); log2 = log(z)/log2,
-// log1p = log(1+z), expm1 = exp(z)-1 (matches the per-op complex expm1).
-static inline keel::c64 transCxApply(TransAffineFn fn, keel::c64 v) {
-    switch (fn) {
-        case TransAffineFn::Exp:   return keel::exp(v);
-        case TransAffineFn::Log:   return keel::log(v);
-        case TransAffineFn::Log2:  return keel::log(v) / keel::log(2.0);
-        case TransAffineFn::Log10: return keel::log10(v);
-        case TransAffineFn::Log1p: return keel::log(keel::c64(1.0, 0.0) + v);
-        case TransAffineFn::Sin:   return keel::sin(v);
-        case TransAffineFn::Cos:   return keel::cos(v);
-        case TransAffineFn::Tan:   return keel::tan(v);
-        case TransAffineFn::Tanh:  return keel::tanh(v);
-        case TransAffineFn::Sinh:  return keel::sinh(v);
-        case TransAffineFn::Cosh:  return keel::cosh(v);
-        case TransAffineFn::Atan:  return keel::atan(v);
-        case TransAffineFn::Asinh: return keel::asinh(v);
-        case TransAffineFn::Asin:  return keel::asin(v);
-        case TransAffineFn::Acos:  return keel::acos(v);
-        case TransAffineFn::Acosh: return keel::acosh(v);
-        case TransAffineFn::Atanh: return keel::atanh(v);
-        case TransAffineFn::Expm1: return keel::exp(v) - 1.0;  // exp(z)-1 (per-op match)
-    }
-    return v;
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = (x[i] - sub) / div;
+                out[i] = keel::c64(roundLikeCxScalar(fn, v.real()), roundLikeCxScalar(fn, v.imag()));
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 void fusedTransAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
                         TransAffineFn fn, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = transCxApply(fn, cxInner(x[i], scale, offset, affine));
+    numkit::detail::parallel_for(n, numkit::detail::kTranscendentalThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = cxInner(x[base + k], scale, offset, affine);
+                applyTransCxTile(fn, tile, out + base, blk);
+            }
+        });
 }
 
 void fusedTransShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, TransAffineFn fn,
                           keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = transCxApply(fn, (x[i] - sub) / div);
+    numkit::detail::parallel_for(n, numkit::detail::kTranscendentalThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = (x[base + k] - sub) / div;
+                applyTransCxTile(fn, tile, out + base, blk);
+            }
+        });
 }
 
-// abs of complex → the REAL magnitude std::abs(z) (mirrors nk's abs(complex),
-// which is per-element std::abs). out is double.
 void fusedAbsAffineCx(const keel::c64 *x, keel::c64 scale, keel::c64 offset, bool affine,
                       keel::f64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i)
-        out[i] = keel::abs(cxInner(x[i], scale, offset, affine));
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = cxInner(x[base + k], scale, offset, affine);
+                keel::vmath::abs<keel::c64>(tile, out + base, blk);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 void fusedAbsShiftDivCx(const keel::c64 *x, keel::c64 sub, keel::c64 div, keel::f64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = keel::abs((x[i] - sub) / div);
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = (x[base + k] - sub) / div;
+                keel::vmath::abs<keel::c64>(tile, out + base, blk);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 void fusedAbsDiffCx(const keel::c64 *x, const keel::c64 *y, keel::f64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = keel::abs(x[i] - y[i]);
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = x[base + k] - y[base + k];
+                keel::vmath::abs<keel::c64>(tile, out + base, blk);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
-// |z - c| (= |c - z|, since |w| == |-w|) → real magnitude.
 void fusedAbsDiffScalarCx(const keel::c64 *z, keel::c64 c, keel::f64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) out[i] = keel::abs(z[i] - c);
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            keel::c64 tile[kCxTile];
+            for (keel::usize base = s; base < e; base += kCxTile) {
+                const keel::usize blk = keel::min<keel::usize>(kCxTile, e - base);
+                for (keel::usize k = 0u; k < blk; ++k)
+                    tile[k] = z[base + k] - c;
+                keel::vmath::abs<keel::c64>(tile, out + base, blk);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
-// complex soft-threshold: sign(z) .* max(0, |z| - t). sign(z) = z/|z| (0 at
-// z==0, MATLAB R2025b); the .* by the real max promotes it to Complex(mx,0)
-// (full complex mul), exactly as nk's per-op sign(z).*max(...).
 void fusedSoftThresholdCx(const keel::c64 *x, keel::f64 t, keel::c64 *out, keel::usize n) {
-    for (keel::usize i = 0; i < n; ++i) {
-        const keel::c64 z = x[i];
-        const keel::f64 m = keel::abs(z);
-        const keel::c64 s = (m == 0.0) ? keel::c64(0.0, 0.0) : z / m;   // sign(z)
-        out[i] = s * keel::c64(keel::fmax(0.0, m - t), 0.0);
-    }
+    numkit::detail::parallel_for(n, numkit::detail::kElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 z = x[i];
+                const keel::f64 m = keel::abs(z);
+                const keel::c64 sg = (m == 0.0) ? keel::c64(0.0, 0.0) : z / m;
+                out[i] = sg * keel::c64(keel::fmax(0.0, m - t), 0.0);
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 } // namespace numkit::ops

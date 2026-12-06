@@ -12,6 +12,7 @@
 #include <keel/string.h>
 #include <keel/vmath.h>
 #include <numkit/value/value.hpp>
+#include <numkit/ops/blas2.hpp>
 #include <numkit/ops/blas3.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
@@ -709,6 +710,35 @@ inline void runPageMatmulTrans(const T *xp, keel::usize lda, TranspOp tx,
                                bool serialWorker = false)
 {
     if (M == 1u && N == 1u) {
+        if (K <= 256u) {
+            T s0{}, s1{};
+            if constexpr (keel::IsSame<T, keel::c64>) {
+                const bool conjX = (tx == TranspOp::CTranspose);
+                const bool conjY = (ty == TranspOp::CTranspose);
+                keel::usize k = 0u;
+                if (!conjX && !conjY) {
+                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
+                    for (; k < K; ++k) s0 += xp[k] * yp[k];
+                } else if (conjX && !conjY) {
+                    for (; k + 2u <= K; k += 2u) { s0 += keel::conj(xp[k]) * yp[k]; s1 += keel::conj(xp[k + 1u]) * yp[k + 1u]; }
+                    for (; k < K; ++k) s0 += keel::conj(xp[k]) * yp[k];
+                } else if (!conjX && conjY) {
+                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * keel::conj(yp[k]); s1 += xp[k + 1u] * keel::conj(yp[k + 1u]); }
+                    for (; k < K; ++k) s0 += xp[k] * keel::conj(yp[k]);
+                } else {
+                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
+                    for (; k < K; ++k) s0 += xp[k] * yp[k];
+                    zp[0] = keel::conj(s0 + s1);
+                    return;
+                }
+            } else {
+                keel::usize k = 0u;
+                for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
+                for (; k < K; ++k) s0 += xp[k] * yp[k];
+            }
+            zp[0] = s0 + s1;
+            return;
+        }
         if constexpr (keel::IsSame<T, keel::c64>) {
             const bool conjX = (tx == TranspOp::CTranspose);
             const bool conjY = (ty == TranspOp::CTranspose);
@@ -723,18 +753,40 @@ inline void runPageMatmulTrans(const T *xp, keel::usize lda, TranspOp tx,
         return;
     }
     if (M == 1u && ty == TranspOp::None) {
+        auto makeS1 = [](keel::f64 v) constexpr noexcept -> T {
+            if constexpr (keel::IsSame<T, keel::c64>) return keel::c64(v, 0.0);
+            else return static_cast<T>(v);
+        };
         if constexpr (keel::IsSame<T, keel::c64>) {
             if (tx == TranspOp::CTranspose) {
-                for (keel::usize j = 0u; j < N; ++j)
-                    zp[j] = keel::vmath::dot_conj<keel::c64>(yp + j * ldb, xp, K);
-            } else {
-                for (keel::usize j = 0u; j < N; ++j)
-                    zp[j] = keel::vmath::dot<keel::c64>(xp, yp + j * ldb, K);
+                if (K <= 512u) {
+                    keel::c64 xConj[512u];
+                    for (keel::usize k = 0u; k < K; ++k) xConj[k] = keel::conj(xp[k]);
+                    ops::gemv<keel::c64>(ops::MatrixTranspose::Trans, K, N,
+                                         makeS1(1.0), yp, ldb, xConj, 1,
+                                         makeS1(0.0), zp, 1);
+                } else {
+                    for (keel::usize j = 0u; j < N; ++j)
+                        zp[j] = keel::vmath::dot_conj<keel::c64>(yp + j * ldb, xp, K);
+                }
+                return;
             }
-        } else {
-            for (keel::usize j = 0u; j < N; ++j)
-                zp[j] = keel::vmath::dot<T>(xp, yp + j * ldb, K);
         }
+        ops::gemv<T>(ops::MatrixTranspose::Trans, K, N,
+                     makeS1(1.0), yp, ldb, xp, 1,
+                     makeS1(0.0), zp, 1);
+        return;
+    }
+    if (N == 1u && ty != TranspOp::CTranspose) {
+        auto makeS1 = [](keel::f64 v) constexpr noexcept -> T {
+            if constexpr (keel::IsSame<T, keel::c64>) return keel::c64(v, 0.0);
+            else return static_cast<T>(v);
+        };
+        const keel::usize xRows = (tx == TranspOp::None) ? M : K;
+        const keel::usize xCols = (tx == TranspOp::None) ? K : M;
+        ops::gemv<T>(toPageBlasTrans<T>(tx), xRows, xCols,
+                     makeS1(1.0), xp, lda, yp, 1,
+                     makeS1(0.0), zp, 1);
         return;
     }
     if constexpr (keel::IsSame<T, keel::f64>) {

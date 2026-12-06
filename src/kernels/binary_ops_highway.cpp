@@ -403,7 +403,7 @@ HWY_INLINE void loadOperandVecHwy(D d, const void *ptr, keel::usize i,
 template <detail::ComplexBinOp Op,
           detail::ComplexOperandTag TagA, bool UnitA,
           detail::ComplexOperandTag TagB, bool UnitB>
-bool complexSpanTypedHwy(const void *a, const void *b, keel::c64 *HWY_RESTRICT out, keel::usize n)
+bool complexSpanTypedHwy(const void *a, const void *b, keel::c64 *out, keel::usize n)
 {
     static_assert(sizeof(keel::c64) == 2 * sizeof(keel::f64));
     const hn::ScalableTag<keel::f64> d;
@@ -481,7 +481,7 @@ bool complexSpanTypedHwy(const void *a, const void *b, keel::c64 *HWY_RESTRICT o
 template <detail::ComplexBinOp Op, detail::ComplexOperandTag TagA, detail::ComplexOperandTag TagB>
 bool dispatchSpanStrideHwy(const void *a, keel::usize strideA,
                            const void *b, keel::usize strideB,
-                           keel::c64 *HWY_RESTRICT out, keel::usize n)
+                           keel::c64 *out, keel::usize n)
 {
     if (strideA != 0u && strideB != 0u)
         return complexSpanTypedHwy<Op, TagA, true, TagB, true>(a, b, out, n);
@@ -495,7 +495,7 @@ bool dispatchSpanStrideHwy(const void *a, keel::usize strideA,
 template <detail::ComplexBinOp Op>
 bool dispatchSpanTypesHwy(const void *a, detail::ComplexOperandTag ta, keel::usize strideA,
                           const void *b, detail::ComplexOperandTag tb, keel::usize strideB,
-                          keel::c64 *HWY_RESTRICT out, keel::usize n)
+                          keel::c64 *out, keel::usize n)
 {
     if (ta == detail::ComplexOperandTag::Complex && tb == detail::ComplexOperandTag::Complex)
         return dispatchSpanStrideHwy<Op, detail::ComplexOperandTag::Complex, detail::ComplexOperandTag::Complex>(a, strideA, b, strideB, out, n);
@@ -524,7 +524,7 @@ bool dispatchSpanTypesHwy(const void *a, detail::ComplexOperandTag ta, keel::usi
 bool ComplexSpanKernel(detail::ComplexBinOp op,
                        const void *a, detail::ComplexOperandTag ta, keel::usize strideA,
                        const void *b, detail::ComplexOperandTag tb, keel::usize strideB,
-                       keel::c64 *HWY_RESTRICT out, keel::usize n)
+                       keel::c64 *out, keel::usize n)
 {
     switch (op) {
     case detail::ComplexBinOp::Plus:
