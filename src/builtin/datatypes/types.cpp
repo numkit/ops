@@ -8,7 +8,6 @@
 #include <keel/complex.h>
 #include <keel/math.h>
 #include <numkit/builtin/datatypes.hpp>
-#include <numkit/builtin/strfun.hpp>
 
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp>

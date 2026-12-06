@@ -35,6 +35,7 @@ FetchContent_Declare(
 set(HWY_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(HWY_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
+set(HWY_ENABLE_CONTRIB ON CACHE BOOL "" FORCE)
 set(_numkit_saved_warn_deprecated "${CMAKE_WARN_DEPRECATED}")
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(highway)
@@ -42,12 +43,9 @@ if(DEFINED _numkit_saved_warn_deprecated AND NOT "${_numkit_saved_warn_deprecate
     set(CMAKE_WARN_DEPRECATED "${_numkit_saved_warn_deprecated}" CACHE BOOL "" FORCE)
 endif()
 
-# Standalone keelcpp libraries (compress, imagefile, fft, random, linalg, vmath)
+# Standalone keelcpp libraries (random, linalg, vmath)
 foreach(_keel_pair
     "KEEL:keel"
-    "KEEL_COMPRESS:compress"
-    "KEEL_IMAGEFILE:imagefile"
-    "KEEL_FFT:fft"
     "KEEL_RANDOM:random"
     "KEEL_LINALG:linalg"
     "KEEL_VMATH:vmath"
@@ -68,16 +66,13 @@ foreach(_keel_pair
     endif()
 endforeach()
 
-# Standalone stemcpp libraries (specfun, geom, interp, ode, quad, optim, poly, signal)
+# Standalone stemcpp libraries (specfun, geom, interp, quad, poly)
 foreach(_stem_pair
     "STEM_SPECFUN:specfun"
     "STEM_GEOM:geom"
     "STEM_INTERP:interp"
-    "STEM_ODE:ode"
     "STEM_QUAD:quad"
-    "STEM_OPTIM:optim"
     "STEM_POLY:poly"
-    "STEM_SIGNAL:signal"
 )
     string(REPLACE ":" ";" _stem_parts "${_stem_pair}")
     list(GET _stem_parts 0 _stem_var)
@@ -96,13 +91,9 @@ foreach(_stem_pair
 endforeach()
 
 set(KEEL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(KEEL_COMPRESS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(KEEL_IMAGEFILE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(KEEL_FFT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_RANDOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_LINALG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(KEEL_VMATH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(KEEL_FFT_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 set(KEEL_VMATH_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
@@ -112,11 +103,8 @@ set(STEM_SPECFUN_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(STEM_SPECFUN_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 set(STEM_GEOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_INTERP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(STEM_ODE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_QUAD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(STEM_OPTIM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(STEM_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -128,51 +116,6 @@ if(NOT TARGET keel::keel)
         GIT_TAG        2a47a391be8a449d9d0e3ddfe495a0fdfd7be37b
     )
     FetchContent_MakeAvailable(keel)
-endif()
-
-if(NOT TARGET keel::compress)
-    find_package(keel_compress QUIET CONFIG)
-    if(TARGET keel::keel_compress AND NOT TARGET keel::compress)
-        add_library(keel::compress ALIAS keel::keel_compress)
-    endif()
-endif()
-if(NOT TARGET keel::compress)
-    FetchContent_Declare(
-        keel_compress
-        GIT_REPOSITORY https://github.com/keelcpp/compress.git
-        GIT_TAG        420ebbcaae0931f8e248cc7a7bcaf524f12a54c5
-    )
-    FetchContent_MakeAvailable(keel_compress)
-endif()
-
-if(NOT TARGET keel::imagefile)
-    find_package(keel_imagefile QUIET CONFIG)
-    if(TARGET keel::keel_imagefile AND NOT TARGET keel::imagefile)
-        add_library(keel::imagefile ALIAS keel::keel_imagefile)
-    endif()
-endif()
-if(NOT TARGET keel::imagefile)
-    FetchContent_Declare(
-        keel_imagefile
-        GIT_REPOSITORY https://github.com/keelcpp/imagefile.git
-        GIT_TAG        7c9d02c5b098a6e21dc2d05d49abcf243e82fe4c
-    )
-    FetchContent_MakeAvailable(keel_imagefile)
-endif()
-
-if(NOT TARGET keel::fft)
-    find_package(keel_fft QUIET CONFIG)
-    if(TARGET keel::keel_fft AND NOT TARGET keel::fft)
-        add_library(keel::fft ALIAS keel::keel_fft)
-    endif()
-endif()
-if(NOT TARGET keel::fft)
-    FetchContent_Declare(
-        keel_fft
-        GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        0f3b60d30dc8392cd909ee688fd1127284d26056
-    )
-    FetchContent_MakeAvailable(keel_fft)
 endif()
 
 if(NOT TARGET keel::random)
@@ -281,25 +224,6 @@ if(NOT TARGET stem::interp)
     FetchContent_MakeAvailable(stem_interp)
 endif()
 
-if(NOT TARGET stem::ode)
-    find_package(stem_ode QUIET CONFIG)
-    if(TARGET stem::stem_ode AND NOT TARGET stem::ode)
-        add_library(stem::ode ALIAS stem::stem_ode)
-    endif()
-endif()
-if(NOT TARGET stem::ode)
-    set(STEM_ODE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/ode/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_ODE)
-        set(FETCHCONTENT_SOURCE_DIR_STEM_ODE "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/ode" CACHE PATH "Local stem_ode checkout")
-    endif()
-    FetchContent_Declare(
-        stem_ode
-        GIT_REPOSITORY https://github.com/stemcpp/ode.git
-        GIT_TAG        11d20aa899bd3609061c84a6b0ef843daa2618e7
-    )
-    FetchContent_MakeAvailable(stem_ode)
-endif()
-
 if(NOT TARGET stem::quad)
     find_package(stem_quad QUIET CONFIG)
     if(TARGET stem::stem_quad AND NOT TARGET stem::quad)
@@ -317,25 +241,6 @@ if(NOT TARGET stem::quad)
         GIT_TAG        4c6ffb5f6a4fbdcdfa8b7376c2d9c8f3eb49911f
     )
     FetchContent_MakeAvailable(stem_quad)
-endif()
-
-if(NOT TARGET stem::optim)
-    find_package(stem_optim QUIET CONFIG)
-    if(TARGET stem::stem_optim AND NOT TARGET stem::optim)
-        add_library(stem::optim ALIAS stem::stem_optim)
-    endif()
-endif()
-if(NOT TARGET stem::optim)
-    set(STEM_OPTIM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/optim/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_OPTIM)
-        set(FETCHCONTENT_SOURCE_DIR_STEM_OPTIM "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/optim" CACHE PATH "Local stem_optim checkout")
-    endif()
-    FetchContent_Declare(
-        stem_optim
-        GIT_REPOSITORY https://github.com/stemcpp/optim.git
-        GIT_TAG        82a4e1288507594becc32f1dcd7554241053a7f3
-    )
-    FetchContent_MakeAvailable(stem_optim)
 endif()
 
 if(NOT TARGET stem::poly)
@@ -357,32 +262,9 @@ if(NOT TARGET stem::poly)
     FetchContent_MakeAvailable(stem_poly)
 endif()
 
-if(NOT TARGET stem::signal)
-    find_package(stem_signal QUIET CONFIG)
-    if(TARGET stem::stem_signal AND NOT TARGET stem::signal)
-        add_library(stem::signal ALIAS stem::stem_signal)
-    endif()
-endif()
-if(NOT TARGET stem::signal)
-    set(STEM_SIGNAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/signal/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_SIGNAL)
-        set(FETCHCONTENT_SOURCE_DIR_STEM_SIGNAL "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/signal" CACHE PATH "Local stem_signal checkout")
-    endif()
-    FetchContent_Declare(
-        stem_signal
-        GIT_REPOSITORY https://github.com/stemcpp/signal.git
-        GIT_TAG        e3e08e2bbd2c9ef95da90afe8ea0f383ce7771e1
-    )
-    FetchContent_MakeAvailable(stem_signal)
-endif()
-
 set(NUMKIT_OPS_SOURCES
     src/rng/matlab_mt19937.cpp
     src/rng/rng.cpp
-    src/compression/deflate.cpp
-    src/dsp/conv.cpp
-    src/dsp/iir_filter.cpp
-    src/optim/root_solve.cpp
     src/kernels/quantile_select.cpp
     src/kernels/kernels.cpp
     src/fused/fused_complex.cpp
@@ -415,10 +297,6 @@ endif()
 file(GLOB_RECURSE NUMKIT_COMPUTE_DOMAIN_SOURCES CONFIGURE_DEPENDS
     "src/builtin/*.cpp"
     "src/linalg/*.cpp"
-    "src/signal/*.cpp"
-    "src/ode/*.cpp"
-    "src/optim/local/*.cpp"
-    "src/image_io/*.cpp"
 )
 if(NOT NUMKIT_WITH_SIMD)
     list(FILTER NUMKIT_COMPUTE_DOMAIN_SOURCES EXCLUDE REGEX ".*_highway\\.cpp$")
@@ -446,13 +324,12 @@ target_include_directories(numkit_ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/polyfun
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/specfun
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/strfun
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/linalg/detail
 )
 
 target_link_libraries(numkit_ops
-    PUBLIC numkit_value keel::random keel::linalg keel::vmath stem::specfun stem::geom stem::interp stem::ode stem::quad stem::optim stem::poly stem::signal
-    PRIVATE hwy hwy_contrib keel::compress keel::imagefile keel::fft
+    PUBLIC numkit_value keel::random keel::linalg keel::vmath stem::specfun stem::geom stem::interp stem::quad stem::poly
+    PRIVATE hwy hwy_contrib
 )
 
 if(NUMKIT_WITH_SIMD)

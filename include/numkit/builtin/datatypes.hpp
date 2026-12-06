@@ -120,6 +120,12 @@ Value uint64(const Value &x, keel::Allocator *mr = nullptr);
 /// @return Logical array where nonzero elements become true.
 Value logical(const Value &x, keel::Allocator *mr = nullptr);
 
+/// @brief Converts input value to character array (`char(x)`).
+Value toChar(const Value &x, keel::Allocator *mr = nullptr);
+
+/// @brief Converts input value to string array (`string(x)`).
+Value toString(const Value &x, keel::Allocator *mr = nullptr);
+
 // ── Type Predicates & Introspection ─────────────────────────────────────────
 
 /// @brief Tests if input is a cell array (`iscell(v)`).
