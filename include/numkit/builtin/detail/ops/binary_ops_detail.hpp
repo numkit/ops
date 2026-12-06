@@ -315,13 +315,6 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
 [[maybe_unused]] Value compareImpl(Cmp c, const Value &a, const Value &b,
                                    keel::Allocator *mr = nullptr)
 {
-    if (a.isChar() && b.isChar()) {
-        if (c == Cmp::EQ)
-            return Value::logicalScalar(a.toString(mr) == b.toString(mr), mr);
-        if (c == Cmp::NE)
-            return Value::logicalScalar(a.toString(mr) != b.toString(mr), mr);
-    }
-
     if (a.isString() || b.isString()) {
         auto toStr = [mr](const Value &v) -> keel::String {
             if (v.isString() || v.isChar())
