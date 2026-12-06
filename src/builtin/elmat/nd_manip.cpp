@@ -21,12 +21,21 @@
 #include <numkit/value/shape_ops.hpp>      // computeStridesColMajor, incrementCoords
 #include <numkit/value/error.hpp>
 
+#include <keel/complex.h>
 #include <numkit/ops/helpers.hpp>
+#include <numkit/ops/parallel_for.hpp>
+#include <numkit/builtin/detail/ops/transpose_kernels.hpp>
 
 
 namespace numkit::builtin {
 
 namespace {
+
+#if defined(__EMSCRIPTEN__)
+constexpr keel::usize kPermuteParallelBytes = 4u * 1024u * 1024u;
+#else
+constexpr keel::usize kPermuteParallelBytes = 256u * 1024u;
+#endif
 
 // Check the perm list is a valid 1-based permutation of [1..N].
 // Throws on bad input. Stack-mounted scratch (perm length is bounded
@@ -49,41 +58,234 @@ void validatePerm(const keel::i32 *perm, keel::usize N, const char *fn)
     }
 }
 
-} // namespace
-
-namespace {
-
-// Phase P6: cache-blocked transpose for the per-page [2 1] perm. The
-// straight strided gather (read down columns of input, write across
-// rows of output) thrashes L1 — at R=512 doubles per column, every
-// load misses cache for the first column-tile of each output row. A
-// 32×32 block fits in L1 (8 KB), so an inner block transpose copies
-// each input element exactly once with locality on both sides.
-constexpr keel::usize TRANSPOSE_BLOCK = 32;
-
-void transposePage(const keel::f64 *src, keel::f64 *dst, keel::usize inR, keel::usize inC)
+template <typename Elem, keel::usize kTile>
+void permuteBlockedNDTyped(const Elem *src, Elem *dst,
+                           const keel::usize *cDim, const keel::usize *cInStride,
+                           const keel::usize *cOutStride, keel::i32 m,
+                           keel::i32 axIn0, keel::usize totalBytes)
 {
-    const keel::usize outR = inC; // output rows = input cols
-    // Block over output coordinates so that the inner write loop is
-    // CONTIGUOUS in the destination (stride 1 along dst column). Reads
-    // from src are then strided by inR but stay within a small block,
-    // so they're cached after the first access in each block. This
-    // minimises write traffic — strided writes evict the write-combiner
-    // and require read-for-ownership per cache line, which is the
-    // dominant cost in the unblocked transpose.
-    for (keel::usize rBlk = 0; rBlk < inR; rBlk += TRANSPOSE_BLOCK) {
-        const keel::usize rEnd = keel::min(rBlk + TRANSPOSE_BLOCK, inR);
-        for (keel::usize cBlk = 0; cBlk < inC; cBlk += TRANSPOSE_BLOCK) {
-            const keel::usize cEnd = keel::min(cBlk + TRANSPOSE_BLOCK, inC);
-            // Inner block: dst column r holds input row r.
-            // For fixed r, vary c: dst write is stride 1 in c.
-            for (keel::usize r = rBlk; r < rEnd; ++r) {
-                keel::f64 *dstCol = dst + r * outR;
-                for (keel::usize c = cBlk; c < cEnd; ++c) {
-                    dstCol[c] = src[c * inR + r];
+    // Build list of outer axes (every coalesced axis except `0` and `axIn0`).
+    keel::usize oDim[Dims::kMaxRank];
+    keel::usize oInStride[Dims::kMaxRank];
+    keel::usize oOutStride[Dims::kMaxRank];
+    keel::i32   nOuter = 0;
+    keel::usize outerCount = 1;
+    for (keel::i32 k = 1; k < m; ++k) {
+        if (k == axIn0) continue;
+        oDim[nOuter]       = cDim[k];
+        oInStride[nOuter]  = cInStride[k];
+        oOutStride[nOuter] = cOutStride[k];
+        outerCount        *= cDim[k];
+        ++nOuter;
+    }
+
+    const keel::usize d0        = cDim[0];
+    const keel::usize d1        = cDim[axIn0];
+    const keel::usize s0In      = cInStride[0];      // stride in `src` along output axis 0
+    const keel::usize s1Out     = cOutStride[axIn0]; // stride in `dst` along `axIn0` (s1In == 1!)
+    const keel::usize nTiles0   = (d0 + kTile - 1u) / kTile;
+    const keel::usize nTiles1   = (d1 + kTile - 1u) / kTile;
+    const keel::usize totalJobs = outerCount * nTiles0 * nTiles1;
+    const keel::usize thresh    = (totalBytes >= kPermuteParallelBytes && totalJobs >= 2u)
+                                      ? 1u
+                                      : (totalJobs + 1u);
+
+    numkit::detail::parallel_for(totalJobs, thresh,
+        [=](keel::usize j0, keel::usize j1) {
+            // +1 padding avoids L1 cache bank conflicts on powers-of-two tiles.
+            Elem tile[kTile][kTile + 1u];
+            for (keel::usize job = j0; job < j1; ++job) {
+                const keel::usize t1   = job % nTiles1;
+                const keel::usize rem1 = job / nTiles1;
+                const keel::usize t0   = rem1 % nTiles0;
+                keel::usize       remO = rem1 / nTiles0;
+
+                keel::usize baseIn  = 0;
+                keel::usize baseOut = 0;
+                for (keel::i32 ok = 0; ok < nOuter; ++ok) {
+                    const keel::usize coord = remO % oDim[ok];
+                    remO    /= oDim[ok];
+                    baseIn  += coord * oInStride[ok];
+                    baseOut += coord * oOutStride[ok];
+                }
+
+                const keel::usize i0Start = t0 * kTile;
+                const keel::usize i0Len   = keel::min(kTile, d0 - i0Start);
+                const keel::usize i1Start = t1 * kTile;
+                const keel::usize i1Len   = keel::min(kTile, d1 - i1Start);
+
+                // Unit-stride contiguous loads along `axIn0` (`cInStride[axIn0] == 1`)!
+                for (keel::usize a = 0; a < i0Len; ++a) {
+                    const Elem *srcRow = src + baseIn + (i0Start + a) * s0In + i1Start;
+                    for (keel::usize b = 0; b < i1Len; ++b)
+                        tile[b][a] = srcRow[b];
+                }
+                // Unit-stride contiguous stores along output axis 0 (`cOutStride[0] == 1`)!
+                for (keel::usize b = 0; b < i1Len; ++b) {
+                    Elem *dstCol = dst + baseOut + (i1Start + b) * s1Out + i0Start;
+                    keel::mem_copy(dstCol, &tile[b][0], i0Len * sizeof(Elem));
                 }
             }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
+void permutePodCoalesced(const void *srcRaw, void *dstRaw,
+                         const keel::usize *inDims, const keel::usize *outDimsArr,
+                         const keel::i32 *p, keel::i32 inNd, keel::usize es)
+{
+    const keel::usize totalElems = Dims(inDims, inNd).numel();
+    const keel::usize totalBytes = totalElems * es;
+    if (totalBytes == 0)
+        return;
+
+    keel::usize inStrides[Dims::kMaxRank];
+    computeStridesColMajor(Dims(inDims, inNd), inStrides);
+
+    // 1. Strip singleton output axes and coalesce adjacent contiguous axes in both layouts.
+    keel::usize cDim[Dims::kMaxRank];
+    keel::usize cInStride[Dims::kMaxRank];
+    keel::i32   m = 0;
+    for (keel::i32 k = 0; k < inNd; ++k) {
+        const keel::usize dk = outDimsArr[k];
+        if (dk <= 1u)
+            continue;
+        const keel::usize sk = inStrides[p[k] - 1];
+        if (m > 0 && sk == cInStride[m - 1] * cDim[m - 1]) {
+            cDim[m - 1] *= dk;
+        } else {
+            cDim[m]      = dk;
+            cInStride[m] = sk;
+            ++m;
         }
+    }
+
+    // Identity after dropping singletons & coalescing -> single contiguous copy!
+    if (m <= 1) {
+        if (totalBytes >= (keel::usize{1} << 20)) {
+            const char *s = static_cast<const char *>(srcRaw);
+            char       *d = static_cast<char *>(dstRaw);
+            numkit::detail::parallel_for(totalBytes, keel::usize{1} << 19,
+                [s, d](keel::usize b0, keel::usize b1) {
+                    keel::mem_copy(d + b0, s + b0, b1 - b0);
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+        } else {
+            keel::mem_copy(dstRaw, srcRaw, totalBytes);
+        }
+        return;
+    }
+
+    // Coalesced rank == 2 (covers 2D [2 1] AND 3D [2 3 1], [3 1 2], etc.!) ->
+    // exact 2D transpose of `(inRows x inCols)` where `cDim = {inCols, inRows}`!
+    if (m == 2 && cInStride[1] == 1u && cInStride[0] == cDim[1]) {
+        detail::transposeBytes2D(srcRaw, dstRaw, cDim[1], cDim[0], es);
+        return;
+    }
+
+    // Output column-major strides for the coalesced tensor.
+    keel::usize cOutStride[Dims::kMaxRank];
+    cOutStride[0] = 1u;
+    for (keel::i32 k = 1; k < m; ++k)
+        cOutStride[k] = cOutStride[k - 1] * cDim[k - 1];
+
+    // Case A: `cInStride[0] == 1` (e.g. [1 3 2], [1 4 3 2]): every leading column of
+    // length `cDim[0] * es` is contiguous in BOTH `src` and `dst`!
+    if (cInStride[0] == 1u) {
+        const keel::usize colBytes   = cDim[0] * es;
+        const keel::usize outerCount = totalElems / cDim[0];
+        const char       *s          = static_cast<const char *>(srcRaw);
+        char             *d          = static_cast<char *>(dstRaw);
+        const keel::usize thresh     = (totalBytes >= kPermuteParallelBytes && outerCount >= 2u)
+                                           ? keel::max<keel::usize>(1u, (64u * 1024u) / colBytes)
+                                           : (outerCount + 1u);
+        numkit::detail::parallel_for(outerCount, thresh,
+            [=](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    keel::usize rem   = o;
+                    keel::usize srcEl = 0;
+                    for (keel::i32 k = 1; k < m; ++k) {
+                        const keel::usize ck = rem % cDim[k];
+                        rem   /= cDim[k];
+                        srcEl += ck * cInStride[k];
+                    }
+                    keel::mem_copy(d + o * colBytes, s + srcEl * es, colBytes);
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return;
+    }
+
+    // Case B: `m == 3 && cInStride[1] == 1 && cInStride[0] == cDim[1]` (e.g. [2 1 3]
+    // or batched 2-D page transpose `[2 1 3 4]`): `cDim[2]` independent pages!
+    if (m == 3 && cInStride[1] == 1u && cInStride[0] == cDim[1]
+        && cInStride[2] == cDim[0] * cDim[1]) {
+        const keel::usize inR       = cDim[1];
+        const keel::usize inC       = cDim[0];
+        const keel::usize pages     = cDim[2];
+        const keel::usize pageBytes = inR * inC * es;
+        const char       *s         = static_cast<const char *>(srcRaw);
+        char             *d         = static_cast<char *>(dstRaw);
+        if (pages == 1u || pageBytes >= kPermuteParallelBytes) {
+            for (keel::usize pp = 0; pp < pages; ++pp)
+                detail::transposeBytes2D(s + pp * pageBytes, d + pp * pageBytes, inR, inC, es);
+            return;
+        }
+    }
+
+    // Case C: General HPTT cache-blocked 2-axis tile transpose on `(0, axIn0)` where
+    // `cInStride[axIn0] == 1`, giving 100% unit-stride loads AND unit-stride stores!
+    keel::i32 axIn0 = -1;
+    for (keel::i32 k = 1; k < m; ++k) {
+        if (cInStride[k] == 1u) {
+            axIn0 = k;
+            break;
+        }
+    }
+    if (axIn0 > 0) {
+        switch (es) {
+        case 1:
+            permuteBlockedNDTyped<keel::u8, 64>(
+                static_cast<const keel::u8 *>(srcRaw), static_cast<keel::u8 *>(dstRaw),
+                cDim, cInStride, cOutStride, m, axIn0, totalBytes);
+            return;
+        case 2:
+            permuteBlockedNDTyped<keel::u16, 64>(
+                static_cast<const keel::u16 *>(srcRaw), static_cast<keel::u16 *>(dstRaw),
+                cDim, cInStride, cOutStride, m, axIn0, totalBytes);
+            return;
+        case 4:
+            permuteBlockedNDTyped<keel::u32, 64>(
+                static_cast<const keel::u32 *>(srcRaw), static_cast<keel::u32 *>(dstRaw),
+                cDim, cInStride, cOutStride, m, axIn0, totalBytes);
+            return;
+        case 8:
+            permuteBlockedNDTyped<keel::u64, 32>(
+                static_cast<const keel::u64 *>(srcRaw), static_cast<keel::u64 *>(dstRaw),
+                cDim, cInStride, cOutStride, m, axIn0, totalBytes);
+            return;
+        case 16:
+            permuteBlockedNDTyped<keel::c64, 32>(
+                static_cast<const keel::c64 *>(srcRaw), static_cast<keel::c64 *>(dstRaw),
+                cDim, cInStride, cOutStride, m, axIn0, totalBytes);
+            return;
+        default:
+            break;
+        }
+    }
+
+    // Generic byte fallback (unreachable for standard 1/2/4/8/16-byte POD types).
+    const char *s = static_cast<const char *>(srcRaw);
+    char       *d = static_cast<char *>(dstRaw);
+    for (keel::usize idx = 0; idx < totalElems; ++idx) {
+        keel::usize rem   = idx;
+        keel::usize srcEl = 0;
+        for (keel::i32 k = 0; k < m; ++k) {
+            const keel::usize ck = rem % cDim[k];
+            rem   /= cDim[k];
+            srcEl += ck * cInStride[k];
+        }
+        keel::mem_copy(d + idx * es, s + srcEl * es, es);
     }
 }
 
@@ -139,27 +341,19 @@ Value permute(const Value &x, keel::ArrayRef<keel::i32> perm, keel::Allocator *m
         return x.objectGather(map.data(), outDimsObj, mr);
     }
 
-    // Non-DOUBLE (char / logical / complex / single / int / cell): permute is
-    // a pure rearrangement -> type-preserving. Strided gather, copying raw
-    // bytes (POD) or Value elements (CELL). The DOUBLE fast paths below are
-    // left untouched.
-    if (x.type() != ValueType::DOUBLE) {
-        const ValueType t = x.type();
-        const bool isCell = (t == ValueType::CELL);
-        if (t == ValueType::STRING || t == ValueType::STRUCT || t == ValueType::FUNC_HANDLE)
-            throw Error(keel::format("permute: does not support type '{}'", mtypeName(t)),
-                         0, 0, "permute", "", "numkit:permute:type");
-        if (isCell && inNd > 2)
+    const ValueType t = x.type();
+    if (t == ValueType::STRING || t == ValueType::STRUCT || t == ValueType::FUNC_HANDLE)
+        throw Error(keel::format("permute: does not support type '{}'", mtypeName(t)),
+                     0, 0, "permute", "", "numkit:permute:type");
+
+    if (t == ValueType::CELL) {
+        if (inNd > 2)
             throw Error("permute: cell array rank > 2 not supported",
                          0, 0, "permute", "", "numkit:permute:cellND");
-        Value r = isCell ? Value::cell(outDimsArr[0], inNd >= 2 ? outDimsArr[1] : 1, mr)
-                         : Value::matrixND(outDimsArr, inNd, t, mr);
+        Value r = Value::cell(outDimsArr[0], inNd >= 2 ? outDimsArr[1] : 1, mr);
         if (x.numel() == 0) return r;
         keel::usize inStrides[Dims::kMaxRank];
         computeStridesColMajor(Dims(inDims, inNd), inStrides);
-        const keel::usize es = isCell ? 0 : elementSize(t);
-        const char *src = isCell ? nullptr : static_cast<const char *>(x.rawData());
-        char *dst = isCell ? nullptr : static_cast<char *>(r.rawDataMut());
         keel::usize outCoords[Dims::kMaxRank] = {0};
         Dims outDimsObj(outDimsArr, inNd);
         keel::usize dstOff = 0;
@@ -167,92 +361,25 @@ Value permute(const Value &x, keel::ArrayRef<keel::i32> perm, keel::Allocator *m
             keel::usize srcOff = 0;
             for (keel::i32 k = 0; k < inNd; ++k)
                 srcOff += outCoords[k] * inStrides[p[k] - 1];
-            if (isCell) r.cellAt(dstOff) = x.cellAt(srcOff);
-            else        keel::mem_copy(dst + dstOff * es, src + srcOff * es, es);
+            r.cellAt(dstOff) = x.cellAt(srcOff);
             ++dstOff;
         } while (incrementCoords(outCoords, outDimsObj));
         return r;
     }
 
-    // 2D / 3D fast path uses createMatrix / createMatrix3d via matrixND;
-    // ≥ 4D goes through Value::matrixND. Trailing 1s are kept.
-    auto r = Value::matrixND(outDimsArr, inNd, ValueType::DOUBLE, mr);
-    if (x.numel() == 0) return r;
+    // Zero-copy identity permutation shortcut when output shape equals input shape.
+    bool isExactIdentity = (inNd == dd.ndim());
+    for (keel::i32 k = 0; k < inNd && isExactIdentity; ++k)
+        if (p[k] != k + 1) isExactIdentity = false;
+    if (isExactIdentity)
+        return x;
 
-    const keel::f64 *src = x.doubleData();
-    keel::f64 *dst       = r.doubleDataMut();
-
-    // Phase P6 fast path: per-page transpose ([2, 1] or [2, 1, 3] for
-    // ≤ 3D inputs). 2.3× win on 512×512 (cache-blocked vs strided gather).
-    // For ND inputs, iterate over the trailing pages of the first 2 axes.
-    if (inNd >= 2 && p[0] == 2 && p[1] == 1) {
-        bool tailIsIdentity = true;
-        for (keel::i32 k = 2; k < inNd; ++k)
-            if (p[k] != k + 1) { tailIsIdentity = false; break; }
-        if (tailIsIdentity) {
-            const keel::usize inR = inDims[0], inC = inDims[1];
-            keel::usize P = 1;
-            for (keel::i32 k = 2; k < inNd; ++k) P *= inDims[k];
-            for (keel::usize pp = 0; pp < P; ++pp)
-                transposePage(src + pp * inR * inC,
-                              dst + pp * inC * inR,
-                              inR, inC);
-            return r;
-        }
-    }
-
-    // 3D fast path — explicit nested loops with constant strides. Avoids
-    // the per-element coord-walk overhead that dominated pre-fix at
-    // small sizes (BM_Permute3D /16: 7.5us → expected ≤ 5us).
-    if (inNd == 3) {
-        const keel::usize s[3] = {1, inDims[0], inDims[0] * inDims[1]};
-        const keel::usize sa = s[p[0] - 1];
-        const keel::usize sb = s[p[1] - 1];
-        const keel::usize sc = s[p[2] - 1];
-        const keel::usize outR = outDimsArr[0], outC = outDimsArr[1], outP = outDimsArr[2];
-        keel::usize dstIdx = 0;
-        for (keel::usize k = 0; k < outP; ++k) {
-            const keel::usize baseK = k * sc;
-            for (keel::usize j = 0; j < outC; ++j) {
-                const keel::usize baseJK = baseK + j * sb;
-                for (keel::usize i = 0; i < outR; ++i)
-                    dst[dstIdx++] = src[baseJK + i * sa];
-            }
-        }
+    Value r = Value::matrixNDUninit(outDimsArr, inNd, t, mr);
+    r.setSingleComplex(x.isSingleComplex());
+    if (x.numel() == 0)
         return r;
-    }
 
-    // 2D fast path — same idea, two nested loops.
-    if (inNd == 2) {
-        const keel::usize s[2] = {1, inDims[0]};
-        const keel::usize sa = s[p[0] - 1];
-        const keel::usize sb = s[p[1] - 1];
-        const keel::usize outR = outDimsArr[0], outC = outDimsArr[1];
-        keel::usize dstIdx = 0;
-        for (keel::usize j = 0; j < outC; ++j) {
-            const keel::usize baseJ = j * sb;
-            for (keel::usize i = 0; i < outR; ++i)
-                dst[dstIdx++] = src[baseJ + i * sa];
-        }
-        return r;
-    }
-
-    // General ND permute (4D+) — strided gather via incrementCoords.
-    keel::usize inStrides[Dims::kMaxRank];
-    computeStridesColMajor(Dims(inDims, inNd), inStrides);
-
-    keel::usize outCoords[Dims::kMaxRank] = {0};
-    Dims outDimsObj(outDimsArr, inNd);
-    keel::usize dstOff = 0;
-    do {
-        keel::usize srcOff = 0;
-        for (keel::i32 k = 0; k < inNd; ++k) {
-            const keel::i32 axIn = p[k] - 1;
-            srcOff += outCoords[k] * inStrides[axIn];
-        }
-        dst[dstOff] = src[srcOff];
-        ++dstOff;
-    } while (incrementCoords(outCoords, outDimsObj));
+    permutePodCoalesced(x.rawData(), r.rawDataMut(), inDims, outDimsArr, p, inNd, elementSize(t));
     return r;
 }
 
@@ -366,7 +493,7 @@ Value catDim3(const Value *values, keel::usize count, keel::Allocator *mr)
     // cat is a pure rearrangement, so it is type-preserving.
     const bool isCell = (outType == ValueType::CELL);
     Value r = isCell ? Value::cell3D(R, C, totalPages, mr)
-                     : Value::matrix3d(R, C, totalPages, outType, mr);
+                     : Value::matrix3dUninit(R, C, totalPages, outType, mr);
     if (isCell) {
         keel::usize pageOff = 0;
         for (keel::usize i = 0; i < count; ++i) {
@@ -457,7 +584,7 @@ Value catND(keel::i32 dim, const Value *values, keel::usize count, keel::Allocat
     keel::usize O = 1;
     for (keel::i32 j = k + 1; j < outNdim; ++j) O *= outDim[j];
 
-    auto result = Value::matrixND(outDim, outNdim, outType, mr);
+    auto result = Value::matrixNDUninit(outDim, outNdim, outType, mr);
     if (B == 0 || O == 0 || outDim[k] == 0) return result;
 
     const keel::usize es = elementSize(outType);
@@ -473,10 +600,22 @@ Value catND(keel::i32 dim, const Value *values, keel::usize count, keel::Allocat
         const char *src = static_cast<const char *>(v.rawData());
         const keel::usize inputOuterStride = inputDimK * B;
         const keel::usize blockBytes = inputDimK * B * es;
-        for (keel::usize o = 0; o < O; ++o) {
-            keel::mem_copy(dst + (o * resultOuterStride + accumK * B) * es,
-                        src + o * inputOuterStride * es,
-                        blockBytes);
+        if (O * blockBytes >= kPermuteParallelBytes && O >= 2u) {
+            numkit::detail::parallel_for(O, 1u,
+                [=](keel::usize o0, keel::usize o1) {
+                    for (keel::usize o = o0; o < o1; ++o) {
+                        keel::mem_copy(dst + (o * resultOuterStride + accumK * B) * es,
+                                       src + o * inputOuterStride * es,
+                                       blockBytes);
+                    }
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+        } else {
+            for (keel::usize o = 0; o < O; ++o) {
+                keel::mem_copy(dst + (o * resultOuterStride + accumK * B) * es,
+                               src + o * inputOuterStride * es,
+                               blockBytes);
+            }
         }
         accumK += inputDimK;
     }

@@ -177,4 +177,10 @@ void matmulDoubleLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
     }
 }
 
+void matmulDoubleLoopSerial(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
+                            keel::usize M, keel::usize N, keel::usize K)
+{
+    matmulDoubleLoop(a, b, c, M, N, K);
+}
+
 } // namespace numkit::ops::detail

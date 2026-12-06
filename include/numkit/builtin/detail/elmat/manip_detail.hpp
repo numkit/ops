@@ -119,7 +119,7 @@ Value flipCellStr(const Value &x, keel::i32 axis, const char *fn, keel::Allocato
 
     keel::usize outDimArr[kMaxNd];
     for (keel::i32 i = 0; i < nd; ++i) outDimArr[i] = d.dim(i);
-    auto r = Value::matrixND(outDimArr, nd, t, mr);
+    auto r = Value::matrixNDUninit(outDimArr, nd, t, mr);
     if (x.numel() == 0) return r;
 
     const keel::usize es = elementSize(t);
@@ -138,12 +138,41 @@ Value flipCellStr(const Value &x, keel::i32 axis, const char *fn, keel::Allocato
     keel::usize O = 1;
     for (keel::i32 i = axis + 1; i < nd; ++i) O *= d.dim(i);
 
-    for (keel::usize o = 0; o < O; ++o) {
-        const keel::usize outerBase = o * flipDim * B;
-        for (keel::usize i = 0; i < flipDim; ++i) {
-            keel::mem_copy(dst + (outerBase + i * B) * es,
-                        src + (outerBase + (flipDim - 1 - i) * B) * es,
-                        B * es);
+    const keel::usize totalBytes = O * flipDim * B * es;
+    if (totalBytes >= 256u * 1024u && O >= 2u) {
+        numkit::detail::parallel_for(O, 1u,
+            [=](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    const keel::usize outerBase = o * flipDim * B;
+                    for (keel::usize i = 0; i < flipDim; ++i) {
+                        keel::mem_copy(dst + (outerBase + i * B) * es,
+                                       src + (outerBase + (flipDim - 1 - i) * B) * es,
+                                       B * es);
+                    }
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+    } else if (totalBytes >= 256u * 1024u && flipDim >= 2u) {
+        numkit::detail::parallel_for(flipDim, 1u,
+            [=](keel::usize i0, keel::usize i1) {
+                for (keel::usize o = 0; o < O; ++o) {
+                    const keel::usize outerBase = o * flipDim * B;
+                    for (keel::usize i = i0; i < i1; ++i) {
+                        keel::mem_copy(dst + (outerBase + i * B) * es,
+                                       src + (outerBase + (flipDim - 1 - i) * B) * es,
+                                       B * es);
+                    }
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+    } else {
+        for (keel::usize o = 0; o < O; ++o) {
+            const keel::usize outerBase = o * flipDim * B;
+            for (keel::usize i = 0; i < flipDim; ++i) {
+                keel::mem_copy(dst + (outerBase + i * B) * es,
+                               src + (outerBase + (flipDim - 1 - i) * B) * es,
+                               B * es);
+            }
         }
     }
     return r;

@@ -48,21 +48,36 @@ Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp 
         }
         return r;
     }
-    if (!a.dims().is3D() && !b.dims().is3D() && a.dims().ndim() <= 2 && b.dims().ndim() <= 2) {
-        const keel::usize ar = a.dims().rows(), ac = a.dims().cols();
-        const keel::usize br = b.dims().rows(), bc = b.dims().cols();
-        keel::usize outR = 0, outC = 0;
-        if (!broadcastDims(ar, ac, br, bc, outR, outC)) {
-            auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] (line 332)",
-                                    ar, ac, br, bc);
-            throw numkit::Error(msg.c_str());
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 332");
+    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    if (cb.ndim <= 2) {
+        keel::usize outR = 1u, outC = 1u;
+        keel::usize effAR = 1u, effAC = 1u;
+        keel::usize effBR = 1u, effBC = 1u;
+        if (cb.ndim == 1) {
+            outR  = cb.dim[0];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+        } else if (cb.ndim == 2) {
+            outR  = cb.dim[0];
+            outC  = cb.dim[1];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effAC = (cb.strideA[1] == 0u) ? 1u : outC;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+            effBC = (cb.strideB[1] == 0u) ? 1u : outC;
         }
-        auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, p);
-        ops::detail::broadcastDoubleLoop(op, a.doubleData(), ar, ac, b.doubleData(), br, bc,
+        auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
+        ops::detail::broadcastDoubleLoop(op, a.doubleData(), effAR, effAC,
+                                         b.doubleData(), effBR, effBC,
                                          r.doubleDataMut(), outR, outC);
         return r;
     }
-    return elementwiseDouble(a, b, scalarOp, p);
+    auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
+    runCoalescedBroadcast(a.doubleData(), a.dims(),
+                          b.doubleData(), b.dims(),
+                          r.doubleDataMut(), outD, scalarOp);
+    return r;
 }
 
 template <class LoopFn, class ScalarOp>
@@ -626,6 +641,11 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
             }
         }
         return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return keel::pow(x, y); }, p);
+    }
+    if (a.type() == ValueType::SINGLE
+        && (b.type() == ValueType::DOUBLE || b.type() == ValueType::SINGLE)
+        && b.isScalar() && b.toScalar() == 2.0) {
+        return times(a, a, p);
     }
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) -> decltype(x) {

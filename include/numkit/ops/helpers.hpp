@@ -14,6 +14,7 @@
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/argcheck.hpp>    // numkit::argcheck (size-input validation)
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/value_factory.hpp>   // DimsArg/createMatrix/createForDims/createLike (now in numkit::ops)
 #include <numkit/value/shape_ops.hpp>
 
@@ -243,6 +244,167 @@ inline Value emptyArithResult(const Value &a, const Value &b, keel::Allocator *m
     return r;
 }
 
+// ============================================================
+// Universal Stride-Coalesced N-D Broadcast (1D .. 32D)
+// ============================================================
+struct CoalescedBroadcastND
+{
+    keel::usize dim[Dims::kMaxRank];
+    keel::usize strideA[Dims::kMaxRank];
+    keel::usize strideB[Dims::kMaxRank];
+    keel::i32   ndim = 0;
+};
+
+inline CoalescedBroadcastND coalesceBroadcastND(const Dims &da, const Dims &db, const Dims &outD) noexcept
+{
+    CoalescedBroadcastND cb{};
+    const keel::i32 na   = da.ndim();
+    const keel::i32 nb   = db.ndim();
+    const keel::i32 nOut = outD.ndim();
+
+    keel::usize rawA = 1u;
+    keel::usize rawB = 1u;
+    keel::i32 m = 0;
+    for (keel::i32 i = 0; i < nOut; ++i) {
+        const keel::usize len  = outD.dim(i);
+        const keel::usize aLen = (i < na) ? da.dim(i) : 1u;
+        const keel::usize bLen = (i < nb) ? db.dim(i) : 1u;
+        const keel::usize effA = (aLen == 1u) ? 0u : rawA;
+        const keel::usize effB = (bLen == 1u) ? 0u : rawB;
+        rawA *= aLen;
+        rawB *= bLen;
+        if (len == 1u) continue;
+        if (m > 0
+            && effA == cb.strideA[m - 1] * cb.dim[m - 1]
+            && effB == cb.strideB[m - 1] * cb.dim[m - 1]) {
+            cb.dim[m - 1] *= len;
+        } else {
+            cb.dim[m]     = len;
+            cb.strideA[m] = effA;
+            cb.strideB[m] = effB;
+            ++m;
+        }
+    }
+    cb.ndim = m;
+    return cb;
+}
+
+inline void validateBroadcastDimsOrThrow(const Value &a, const Value &b, Dims &outD,
+                                         const char *lineTag = "line 332")
+{
+    if (broadcastDimsND(a.dims(), b.dims(), outD))
+        return;
+    if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4) {
+        throw numkit::Error("ND dimensions must broadcast: each axis must match or be 1");
+    }
+    if (a.dims().is3D() || b.dims().is3D()) {
+        throw numkit::Error("3D dimensions must broadcast: each axis must match or be 1");
+    }
+    auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] ({})",
+                            a.dims().rows(), a.dims().cols(),
+                            b.dims().rows(), b.dims().cols(), lineTag);
+    throw numkit::Error(msg.c_str());
+}
+
+template <typename Ta, typename Tb, typename Tout, typename Op>
+inline void runBroadcastInner1D(const Ta *pa, keel::usize sA0,
+                                const Tb *pb, keel::usize sB0,
+                                Tout *dst, keel::usize n, Op op)
+{
+    if (sA0 == 1u && sB0 == 1u) {
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = op(pa[i], pb[i]);
+    } else if (sA0 == 1u && sB0 == 0u) {
+        const Tb vb = pb[0];
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = op(pa[i], vb);
+    } else if (sA0 == 0u && sB0 == 1u) {
+        const Ta va = pa[0];
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = op(va, pb[i]);
+    } else {
+        const Tout v = op(pa[0], pb[0]);
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = v;
+    }
+}
+
+template <typename Ta, typename Tb, typename Tout, typename Op>
+void runCoalescedBroadcast(const Ta *pa, const Dims &da,
+                           const Tb *pb, const Dims &db,
+                           Tout *dst, const Dims &outD, Op op)
+{
+    const keel::usize total = outD.numel();
+    if (total == 0u) return;
+
+    const CoalescedBroadcastND cb = coalesceBroadcastND(da, db, outD);
+    if (cb.ndim == 0) {
+        dst[0] = op(pa[0], pb[0]);
+        return;
+    }
+
+    const keel::usize N0  = cb.dim[0];
+    const keel::usize sA0 = cb.strideA[0];
+    const keel::usize sB0 = cb.strideB[0];
+
+    if (cb.ndim == 1) {
+        numkit::detail::parallel_for(N0, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                runBroadcastInner1D(pa + s * sA0, sA0, pb + s * sB0, sB0, dst + s, e - s, op);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return;
+    }
+
+    if (cb.ndim == 2) {
+        const keel::usize N1  = cb.dim[1];
+        const keel::usize sA1 = cb.strideA[1];
+        const keel::usize sB1 = cb.strideB[1];
+        const keel::usize thresh = (total >= numkit::detail::kCheapElementwiseThreshold && N1 >= 2u)
+                                   ? 2u : (N1 + 1u);
+        numkit::detail::parallel_for(N1, thresh,
+            [=](keel::usize c0, keel::usize c1) {
+                for (keel::usize c = c0; c < c1; ++c) {
+                    runBroadcastInner1D(pa + c * sA1, sA0,
+                                        pb + c * sB1, sB0,
+                                        dst + c * N0, N0, op);
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return;
+    }
+
+    keel::usize outerCount = 1u;
+    for (keel::i32 k = 1; k < cb.ndim; ++k)
+        outerCount *= cb.dim[k];
+
+    const keel::usize thresh = (total >= numkit::detail::kCheapElementwiseThreshold && outerCount >= 2u)
+                               ? 2u : (outerCount + 1u);
+    numkit::detail::parallel_for(outerCount, thresh,
+        [=](keel::usize u0, keel::usize u1) {
+            keel::usize coords[Dims::kMaxRank];
+            keel::usize rem = u0;
+            keel::usize aOff = 0u;
+            keel::usize bOff = 0u;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                const keel::usize idx = rem % cb.dim[k];
+                rem /= cb.dim[k];
+                coords[k] = idx;
+                aOff += idx * cb.strideA[k];
+                bOff += idx * cb.strideB[k];
+            }
+            for (keel::usize u = u0; u < u1; ++u) {
+                runBroadcastInner1D(pa + aOff, sA0, pb + bOff, sB0, dst + u * N0, N0, op);
+                for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                    ++coords[k];
+                    aOff += cb.strideA[k];
+                    bOff += cb.strideB[k];
+                    if (coords[k] < cb.dim[k]) break;
+                    aOff -= coords[k] * cb.strideA[k];
+                    bOff -= coords[k] * cb.strideB[k];
+                    coords[k] = 0u;
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+}
+
 template <typename T, typename Op>
 Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op op, keel::Allocator *mr = nullptr);
 
@@ -265,157 +427,52 @@ Value elementwiseDouble(const Value &a, const Value &b, Op op, keel::Allocator *
     if (a.type() != ValueType::DOUBLE || b.type() != ValueType::DOUBLE)
         return elementwiseTyped<keel::f64>(a, b, ValueType::DOUBLE, op, mr);
 
-    // ND fallback — at least one operand has rank ≥ 4, or NumPy-style
-    // broadcasting needed past 3D. Handles same-shape (fast path) and
-    // arbitrary-rank broadcast via per-operand offset arithmetic.
-    if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4) {
-        if (a.isScalar()) {
-            auto r = createLike(b, ValueType::DOUBLE, mr);
-            const keel::f64 s = a.toScalar();
-            const keel::f64 *db = b.doubleData();
-            keel::f64 *dst = r.doubleDataMut();
-            for (keel::usize i = 0; i < b.numel(); ++i) dst[i] = op(s, db[i]);
-            return r;
-        }
-        if (b.isScalar()) {
-            auto r = createLike(a, ValueType::DOUBLE, mr);
-            const keel::f64 s = b.toScalar();
-            const keel::f64 *da = a.doubleData();
-            keel::f64 *dst = r.doubleDataMut();
-            for (keel::usize i = 0; i < a.numel(); ++i) dst[i] = op(da[i], s);
-            return r;
-        }
-        // ND broadcast (NumPy: align right, dims match or 1)
-        Dims outD;
-        if (!broadcastDimsND(a.dims(), b.dims(), outD))
-            throw numkit::Error("ND dimensions must broadcast: each axis must match or be 1");
-        auto r = createForDims(outD, ValueType::DOUBLE, mr);
-        const keel::f64 *da = a.doubleData(), *db = b.doubleData();
+    if (a.isScalar()) {
+        auto r = createLikeUninit(b, ValueType::DOUBLE, mr);
+        const keel::f64 sa = a.toScalar();
+        const keel::f64 *db = b.doubleData();
         keel::f64 *dst = r.doubleDataMut();
-        forEachNDPair(a.dims(), b.dims(), outD,
-            [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
-                dst[outIdx] = op(da[aOff], db[bOff]);
-            });
+        const keel::usize n = b.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i) dst[i] = op(sa, db[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
-
-    // 3D paths — same-shape, scalar, or general 3D broadcasting (each
-    // axis must equal or be 1; 2D operands implicitly have pages = 1).
-    if (a.dims().is3D() || b.dims().is3D()) {
-        if (a.isScalar()) {
-            auto r = createLike(b, ValueType::DOUBLE, mr);
-            keel::f64 s = a.toScalar();
-            for (keel::usize i = 0; i < b.numel(); ++i)
-                r.doubleDataMut()[i] = op(s, b.doubleData()[i]);
-            return r;
-        }
-        if (b.isScalar()) {
-            auto r = createLike(a, ValueType::DOUBLE, mr);
-            keel::f64 s = b.toScalar();
-            for (keel::usize i = 0; i < a.numel(); ++i)
-                r.doubleDataMut()[i] = op(a.doubleData()[i], s);
-            return r;
-        }
-        const keel::usize aR = a.dims().rows(), aC = a.dims().cols();
-        const keel::usize aP = a.dims().is3D() ? a.dims().pages() : 1;
-        const keel::usize bR = b.dims().rows(), bC = b.dims().cols();
-        const keel::usize bP = b.dims().is3D() ? b.dims().pages() : 1;
-        keel::usize outR, outC, outP;
-        if (!broadcastDims3D(aR, aC, aP, bR, bC, bP, outR, outC, outP))
-            throw numkit::Error(
-                "3D dimensions must broadcast: each axis must match or be 1");
-
-        // Same-shape fast path skips the per-axis broadcast index math.
-        if (aR == bR && aC == bC && aP == bP) {
-            auto r = (outP > 1) ? Value::matrix3d(outR, outC, outP, ValueType::DOUBLE, mr)
-                                : Value::matrix(outR, outC, ValueType::DOUBLE, mr);
-            for (keel::usize i = 0; i < a.numel(); ++i)
-                r.doubleDataMut()[i] = op(a.doubleData()[i], b.doubleData()[i]);
-            return r;
-        }
-        auto r = (outP > 1) ? Value::matrix3d(outR, outC, outP, ValueType::DOUBLE, mr)
-                            : Value::matrix(outR, outC, ValueType::DOUBLE, mr);
-        keel::f64 *dst = r.doubleDataMut();
-        const keel::f64 *da = a.doubleData(), *db = b.doubleData();
-        for (keel::usize pp = 0; pp < outP; ++pp)
-            for (keel::usize cc = 0; cc < outC; ++cc)
-                for (keel::usize rr = 0; rr < outR; ++rr) {
-                    const keel::usize aOff = broadcastOffset3D(rr, cc, pp, aR, aC, aP);
-                    const keel::usize bOff = broadcastOffset3D(rr, cc, pp, bR, bC, bP);
-                    dst[pp * outR * outC + cc * outR + rr] = op(da[aOff], db[bOff]);
-                }
-        return r;
-    }
-
-    keel::usize ar = a.dims().rows(), ac = a.dims().cols();
-    keel::usize br = b.dims().rows(), bc = b.dims().cols();
-    keel::usize outR, outC;
-    if (!broadcastDims(ar, ac, br, bc, outR, outC)) {
-        auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] (line 332)",
-                                ar, ac, br, bc);
-        throw numkit::Error(msg.c_str());
-    }
-
-    // Fast path: same dimensions, no broadcasting needed
-    if (ar == br && ac == bc) {
-        auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, mr);
-        const keel::f64 *da = a.doubleData(), *db = b.doubleData();
+    if (b.isScalar()) {
+        auto r = createLikeUninit(a, ValueType::DOUBLE, mr);
+        const keel::f64 sb = b.toScalar();
+        const keel::f64 *da = a.doubleData();
         keel::f64 *dst = r.doubleDataMut();
         const keel::usize n = a.numel();
-        for (keel::usize i = 0; i < n; ++i)
-            dst[i] = op(da[i], db[i]);
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i) dst[i] = op(da[i], sb);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return r;
+    }
+    if (a.dims() == b.dims()) {
+        auto r = createLikeUninit(a, ValueType::DOUBLE, mr);
+        const keel::f64 *da = a.doubleData();
+        const keel::f64 *db = b.doubleData();
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::usize n = a.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i) dst[i] = op(da[i], db[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
 
-    // Branch-free 2D broadcasting (column-major)
-    auto r = Value::matrixUninit(outR, outC, ValueType::DOUBLE, mr);
-    keel::f64 *dst = r.doubleDataMut();
-    const keel::f64 *da = a.doubleData(), *db = b.doubleData();
-    if (ar == outR && br == outR) {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::f64 *aCol = da + ((ac == 1) ? 0 : c * outR);
-            const keel::f64 *bCol = db + ((bc == 1) ? 0 : c * outR);
-            keel::f64 *dCol = dst + c * outR;
-            for (keel::usize row = 0; row < outR; ++row)
-                dCol[row] = op(aCol[row], bCol[row]);
-        }
-    } else if (ar == outR && br == 1) {
-        if (ac == outC && bc == 1) {
-            const keel::f64 sb = db[0];
-            const keel::usize n = outR * outC;
-            for (keel::usize i = 0; i < n; ++i)
-                dst[i] = op(da[i], sb);
-        } else {
-            for (keel::usize c = 0; c < outC; ++c) {
-                const keel::f64 *aCol = da + ((ac == 1) ? 0 : c * outR);
-                const keel::f64 sb = db[(bc == 1) ? 0 : c];
-                keel::f64 *dCol = dst + c * outR;
-                for (keel::usize row = 0; row < outR; ++row)
-                    dCol[row] = op(aCol[row], sb);
-            }
-        }
-    } else if (ar == 1 && br == outR) {
-        if (ac == 1 && bc == outC) {
-            const keel::f64 sa = da[0];
-            const keel::usize n = outR * outC;
-            for (keel::usize i = 0; i < n; ++i)
-                dst[i] = op(sa, db[i]);
-        } else {
-            for (keel::usize c = 0; c < outC; ++c) {
-                const keel::f64 sa = da[(ac == 1) ? 0 : c];
-                const keel::f64 *bCol = db + ((bc == 1) ? 0 : c * outR);
-                keel::f64 *dCol = dst + c * outR;
-                for (keel::usize row = 0; row < outR; ++row)
-                    dCol[row] = op(sa, bCol[row]);
-            }
-        }
-    } else {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::f64 sa = da[(ac == 1) ? 0 : c];
-            const keel::f64 sb = db[(bc == 1) ? 0 : c];
-            dst[c] = op(sa, sb);
-        }
-    }
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 332");
+    auto r = createForDimsUninit(outD, ValueType::DOUBLE, mr);
+    runCoalescedBroadcast(a.doubleData(), a.dims(),
+                          b.doubleData(), b.dims(),
+                          r.doubleDataMut(), outD, op);
     return r;
 }
 
@@ -907,18 +964,6 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
     if (a.isEmpty() || b.isEmpty())
         return emptyResultForBinary(a, b, targetType, mr);
 
-    // Read element from source, converting to target type
-    auto readAt = [](const Value &v, ValueType tgt, keel::usize r, keel::usize c) -> T {
-        keel::usize idx = c * v.dims().rows() + r; // column-major
-        if (v.type() == tgt) return static_cast<const T *>(v.rawData())[idx];
-        keel::f64 d = v.elemAsDouble(idx);
-        if constexpr (keel::IsIntegral<T>)
-            return static_cast<T>(keel::clamp(keel::round(d),
-                keel::as<keel::f64>(keel::Limits<T>::kMin),
-                keel::as<keel::f64>(keel::Limits<T>::kMax)));
-        else
-            return static_cast<T>(d);
-    };
     auto readLinearTyped = [](const Value &v, ValueType tgt, keel::usize i) -> T {
         if (v.type() == tgt) return static_cast<const T *>(v.rawData())[i];
         keel::f64 d = v.elemAsDouble(i);
@@ -930,110 +975,84 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
             return static_cast<T>(d);
     };
 
-    // ND fallback (rank ≥ 4) — uses ND broadcast helpers.
-    if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4) {
-        if (a.isScalar()) {
-            auto r = createLike(b, targetType, mr);
-            T *dst = static_cast<T *>(r.rawDataMut());
-            T sa = readLinearTyped(a, targetType, 0);
-            for (keel::usize i = 0; i < b.numel(); ++i)
-                dst[i] = op(sa, readLinearTyped(b, targetType, i));
-            return r;
-        }
-        if (b.isScalar()) {
-            auto r = createLike(a, targetType, mr);
-            T *dst = static_cast<T *>(r.rawDataMut());
-            T sb = readLinearTyped(b, targetType, 0);
-            for (keel::usize i = 0; i < a.numel(); ++i)
-                dst[i] = op(readLinearTyped(a, targetType, i), sb);
-            return r;
-        }
-        Dims outD;
-        if (!broadcastDimsND(a.dims(), b.dims(), outD))
-            throw numkit::Error("ND dimensions must broadcast: each axis must match or be 1");
-        auto r = createForDims(outD, targetType, mr);
-        T *dst = static_cast<T *>(r.rawDataMut());
-        forEachNDPair(a.dims(), b.dims(), outD,
-            [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
-                dst[outIdx] = op(readLinearTyped(a, targetType, aOff),
-                                 readLinearTyped(b, targetType, bOff));
-            });
+    if (a.isScalar() && b.isScalar()) {
+        const T res = op(readLinearTyped(a, targetType, 0u),
+                         readLinearTyped(b, targetType, 0u));
+        if (targetType == ValueType::DOUBLE)
+            return Value::scalar(keel::as<keel::f64>(res), mr);
+        auto r = Value::matrixUninit(1u, 1u, targetType, mr);
+        static_cast<T *>(r.rawDataMut())[0] = res;
         return r;
     }
 
-    // 3D path — same-shape elementwise and scalar broadcasting only.
-    // broadcastDims below is 2D-only; reach here for 3D and we would
-    // silently drop the page dim.
-    if (a.dims().is3D() || b.dims().is3D()) {
-        if (a.isScalar()) {
-            auto r = createLike(b, targetType, mr);
-            T *dst = static_cast<T *>(r.rawDataMut());
-            T sa = readLinearTyped(a, targetType, 0);
-            for (keel::usize i = 0; i < b.numel(); ++i)
-                dst[i] = op(sa, readLinearTyped(b, targetType, i));
-            return r;
-        }
-        if (b.isScalar()) {
-            auto r = createLike(a, targetType, mr);
-            T *dst = static_cast<T *>(r.rawDataMut());
-            T sb = readLinearTyped(b, targetType, 0);
-            for (keel::usize i = 0; i < a.numel(); ++i)
-                dst[i] = op(readLinearTyped(a, targetType, i), sb);
-            return r;
-        }
-        const keel::usize aR = a.dims().rows(), aC = a.dims().cols();
-        const keel::usize aP = a.dims().is3D() ? a.dims().pages() : 1;
-        const keel::usize bR = b.dims().rows(), bC = b.dims().cols();
-        const keel::usize bP = b.dims().is3D() ? b.dims().pages() : 1;
-        keel::usize outR, outC, outP;
-        if (!broadcastDims3D(aR, aC, aP, bR, bC, bP, outR, outC, outP))
-            throw numkit::Error(
-                "3D dimensions must broadcast: each axis must match or be 1");
-
-        if (aR == bR && aC == bC && aP == bP) {
-            auto r = createLike(a, targetType, mr);
-            T *dst = static_cast<T *>(r.rawDataMut());
-            for (keel::usize i = 0; i < a.numel(); ++i)
-                dst[i] = op(readLinearTyped(a, targetType, i),
-                            readLinearTyped(b, targetType, i));
-            return r;
-        }
-        auto r = (outP > 1) ? Value::matrix3d(outR, outC, outP, targetType, mr)
-                            : Value::matrix(outR, outC, targetType, mr);
+    if (a.isScalar() && b.type() == targetType) {
+        auto r = createLikeUninit(b, targetType, mr);
+        const T sa = readLinearTyped(a, targetType, 0u);
+        const T *pb = static_cast<const T *>(b.rawData());
         T *dst = static_cast<T *>(r.rawDataMut());
-        for (keel::usize pp = 0; pp < outP; ++pp)
-            for (keel::usize cc = 0; cc < outC; ++cc)
-                for (keel::usize rr = 0; rr < outR; ++rr) {
-                    const keel::usize aOff = broadcastOffset3D(rr, cc, pp, aR, aC, aP);
-                    const keel::usize bOff = broadcastOffset3D(rr, cc, pp, bR, bC, bP);
-                    dst[pp * outR * outC + cc * outR + rr] =
-                        op(readLinearTyped(a, targetType, aOff),
-                           readLinearTyped(b, targetType, bOff));
-                }
+        const keel::usize n = b.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    dst[i] = op(sa, pb[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
 
-    keel::usize ar = a.dims().rows(), ac = a.dims().cols();
-    keel::usize br = b.dims().rows(), bc = b.dims().cols();
-    keel::usize outR, outC;
-    if (!broadcastDims(ar, ac, br, bc, outR, outC)) {
-        auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] (line 913)",
-                                ar, ac, br, bc);
-        throw numkit::Error(msg.c_str());
+    if (b.isScalar() && a.type() == targetType) {
+        auto r = createLikeUninit(a, targetType, mr);
+        const T sb = readLinearTyped(b, targetType, 0u);
+        const T *pa = static_cast<const T *>(a.rawData());
+        T *dst = static_cast<T *>(r.rawDataMut());
+        const keel::usize n = a.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [=](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    dst[i] = op(pa[i], sb);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return r;
     }
 
-    auto r = Value::matrix(outR, outC, targetType, mr);
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 913");
+
+    if (a.type() == targetType && b.type() == targetType) {
+        auto r = createForDimsUninit(outD, targetType, mr);
+        runCoalescedBroadcast(static_cast<const T *>(a.rawData()), a.dims(),
+                              static_cast<const T *>(b.rawData()), b.dims(),
+                              static_cast<T *>(r.rawDataMut()), outD, op);
+        return r;
+    }
+
+    if (a.isScalar()) {
+        auto r = createLikeUninit(b, targetType, mr);
+        T *dst = static_cast<T *>(r.rawDataMut());
+        const T sa = readLinearTyped(a, targetType, 0u);
+        const keel::usize n = b.numel();
+        for (keel::usize i = 0u; i < n; ++i)
+            dst[i] = op(sa, readLinearTyped(b, targetType, i));
+        return r;
+    }
+    if (b.isScalar()) {
+        auto r = createLikeUninit(a, targetType, mr);
+        T *dst = static_cast<T *>(r.rawDataMut());
+        const T sb = readLinearTyped(b, targetType, 0u);
+        const keel::usize n = a.numel();
+        for (keel::usize i = 0u; i < n; ++i)
+            dst[i] = op(readLinearTyped(a, targetType, i), sb);
+        return r;
+    }
+
+    // Mixed non-scalar types (e.g. SINGLE array + DOUBLE array, or INT32 array + DOUBLE array).
+    auto r = createForDimsUninit(outD, targetType, mr);
     T *dst = static_cast<T *>(r.rawDataMut());
-    for (keel::usize c = 0; c < outC; ++c) {
-        keel::usize ca = (ac == 1) ? 0 : c;
-        keel::usize cb = (bc == 1) ? 0 : c;
-        for (keel::usize row = 0; row < outR; ++row) {
-            keel::usize ra = (ar == 1) ? 0 : row;
-            keel::usize rb = (br == 1) ? 0 : row;
-            dst[c * outR + row] = op(readAt(a, targetType, ra, ca),
-                                     readAt(b, targetType, rb, cb));
-        }
-    }
+    forEachNDPair(a.dims(), b.dims(), outD,
+        [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
+            dst[outIdx] = op(readLinearTyped(a, targetType, aOff),
+                             readLinearTyped(b, targetType, bOff));
+        });
     return r;
 }
 
@@ -1088,11 +1107,18 @@ Value dispatchIntegerBinaryOp(const Value &a, const Value &b, Op op, keel::Alloc
 template <typename T, typename Op>
 Value unaryTyped(const Value &a, ValueType targetType, Op op, keel::Allocator *mr = nullptr)
 {
-    auto r = createLike(a, targetType, mr);
+    if (a.isEmpty())
+        return createLike(a, targetType, mr);
+    auto r = createLikeUninit(a, targetType, mr);
     const T *src = static_cast<const T *>(a.rawData());
     T *dst = static_cast<T *>(r.rawDataMut());
-    for (keel::usize i = 0; i < a.numel(); ++i)
-        dst[i] = op(src[i]);
+    const keel::usize n = a.numel();
+    numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+        [=](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i)
+                dst[i] = op(src[i]);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
     return r;
 }
 

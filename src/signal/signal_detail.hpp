@@ -15,6 +15,8 @@
 #include <keel/memory.h>
 #include <keel/ref.h>
 #include <keel/string.h>
+#include <numkit/ops/helpers.hpp>
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp>   // mtypeName (argcheck got-clauses)
@@ -78,44 +80,30 @@ inline void requireFloatInput(const Value &v, keel::StringRef fn,
 inline Value widenSingleToDouble(const Value &v, keel::Allocator *mr)
 {
     if (v.type() != ValueType::SINGLE) return v;
-    const auto &d = v.dims();
-    Value out;
-    if (d.ndim() <= 2) {
-        out = Value::matrix(d.rows(), d.cols(), ValueType::DOUBLE, mr);
-    } else if (d.ndim() == 3) {
-        out = Value::matrix3d(d.rows(), d.cols(), d.pages(), ValueType::DOUBLE, mr);
-    } else {
-        keel::Array<keel::usize> od(d.ndim(), mr);
-        for (keel::i32 k = 0; k < d.ndim(); ++k) od[keel::as<keel::usize>(k)] = d.dim(k);
-        out = Value::matrixND(od.data(), d.ndim(), ValueType::DOUBLE, mr);
-    }
+    Value out            = ops::createLikeUninit(v, ValueType::DOUBLE, mr);
     const keel::f32 *src = v.singleData();
-    keel::f64 *dst = out.doubleDataMut();
-    const keel::usize n = v.numel();
-    for (keel::usize i = 0; i < n; ++i)
-        dst[i] = keel::as<keel::f64>(src[i]);
+    keel::f64 *dst       = out.doubleDataMut();
+    const keel::usize n  = v.numel();
+    numkit::detail::parallel_for(n, 65536u,
+        [=](keel::usize beg, keel::usize end) {
+            for (keel::usize i = beg; i < end; ++i)
+                dst[i] = keel::as<keel::f64>(src[i]);
+        }, numkit::detail::kElementwiseMaxWorkers);
     return out;
 }
 
 inline Value narrowDoubleToSingle(const Value &v, keel::Allocator *mr)
 {
     if (v.type() != ValueType::DOUBLE) return v;
-    const auto &d = v.dims();
-    Value out;
-    if (d.ndim() <= 2) {
-        out = Value::matrix(d.rows(), d.cols(), ValueType::SINGLE, mr);
-    } else if (d.ndim() == 3) {
-        out = Value::matrix3d(d.rows(), d.cols(), d.pages(), ValueType::SINGLE, mr);
-    } else {
-        keel::Array<keel::usize> od(d.ndim(), mr);
-        for (keel::i32 k = 0; k < d.ndim(); ++k) od[keel::as<keel::usize>(k)] = d.dim(k);
-        out = Value::matrixND(od.data(), d.ndim(), ValueType::SINGLE, mr);
-    }
+    Value out            = ops::createLikeUninit(v, ValueType::SINGLE, mr);
     const keel::f64 *src = v.doubleData();
-    keel::f32 *dst = out.singleDataMut();
-    const keel::usize n = v.numel();
-    for (keel::usize i = 0; i < n; ++i)
-        dst[i] = keel::as<keel::f32>(src[i]);
+    keel::f32 *dst       = out.singleDataMut();
+    const keel::usize n  = v.numel();
+    numkit::detail::parallel_for(n, 65536u,
+        [=](keel::usize beg, keel::usize end) {
+            for (keel::usize i = beg; i < end; ++i)
+                dst[i] = keel::as<keel::f32>(src[i]);
+        }, numkit::detail::kElementwiseMaxWorkers);
     return out;
 }
 

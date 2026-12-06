@@ -893,6 +893,12 @@ void complexImagLoop(const keel::c64 *x, keel::f64 *out, keel::usize n)
 inline constexpr keel::usize kMatmulParallelThreshold = 32;
 inline constexpr keel::usize kMatmulParallelWorkThreshold = 131072;
 
+void matmulDoubleLoopSerial(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
+                            keel::usize M, keel::usize N, keel::usize K)
+{
+    HWY_DYNAMIC_DISPATCH(MatmulLoop)(a, b, c, M, N, K);
+}
+
 void matmulDoubleLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
                       keel::usize M, keel::usize N, keel::usize K)
 {

@@ -57,5 +57,7 @@ void rdivideScalar(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel:
 // directly vectorisable with MulAdd.
 void matmulDoubleLoop(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
                       keel::usize M, keel::usize N, keel::usize K);
+void matmulDoubleLoopSerial(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
+                            keel::usize M, keel::usize N, keel::usize K);
 
 } // namespace numkit::ops::detail

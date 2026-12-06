@@ -346,27 +346,71 @@ void validateMonotonicAscending(const keel::f64 *g, keel::usize n, const char *a
 
     const stem::interp::Interp3Method m = parseInterp3Method(method);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> Vd(R * C * P, scratch.allocator());
-    if (V.type() == ValueType::DOUBLE)
-        keel::copy_n(V.doubleData(), R * C * P, Vd.data());
-    else
-        for (keel::usize i = 0; i < R * C * P; ++i) Vd[i] = V.elemAsDouble(i);
-
-    const auto &qd = Xq.dims();
-    const keel::usize nq = Xq.numel();
-    keel::Array<keel::f64> xqv(nq, scratch.allocator());
-    keel::Array<keel::f64> yqv(nq, scratch.allocator());
-    keel::Array<keel::f64> zqv(nq, scratch.allocator());
-    for (keel::usize i = 0; i < nq; ++i) {
-        xqv[i] = Xq.elemAsDouble(i);
-        yqv[i] = Yq.elemAsDouble(i);
-        zqv[i] = Zq.elemAsDouble(i);
+    keel::Array<keel::f64> Vd(scratch.allocator());
+    const keel::f64 *vPtr = nullptr;
+    if (V.type() == ValueType::DOUBLE) {
+        vPtr = V.doubleData();
+    } else {
+        Vd.resize(R * C * P);
+        if (V.type() == ValueType::SINGLE) {
+            const keel::f32 *vs = V.singleData();
+            keel::f64 *vd       = Vd.data();
+            numkit::detail::parallel_for(R * C * P, 65536u,
+                [=](keel::usize beg, keel::usize end) {
+                    for (keel::usize i = beg; i < end; ++i)
+                        vd[i] = keel::as<keel::f64>(vs[i]);
+                }, numkit::detail::kElementwiseMaxWorkers);
+        } else {
+            for (keel::usize i = 0u; i < R * C * P; ++i) Vd[i] = V.elemAsDouble(i);
+        }
+        vPtr = Vd.data();
     }
-    auto out = Value::matrix(qd.rows(), qd.cols(), ValueType::DOUBLE, mr);
-    (void)stem::interp::interp3_pointwise(keel::VolRef<keel::f64>(Vd.as_ref(), R, C, P),
-                                  {xGrid, C}, {yGrid, R}, {zGrid, P},
-                                  xqv.as_ref(), yqv.as_ref(), zqv.as_ref(),
-                                  m, {out.doubleDataMut(), nq});
+
+    const keel::usize nq = Xq.numel();
+    if (nq == 0u) return ops::createLike(Xq, ValueType::DOUBLE, mr);
+
+    auto asDoubleRef = [&](const Value &Q, keel::Array<keel::f64> &buf) -> keel::ArrayRef<keel::f64> {
+        if (Q.type() == ValueType::DOUBLE)
+            return keel::ArrayRef<keel::f64>(Q.doubleData(), nq);
+        buf.resize(nq);
+        keel::f64 *dst = buf.data();
+        if (Q.type() == ValueType::SINGLE) {
+            const keel::f32 *src = Q.singleData();
+            numkit::detail::parallel_for(nq, 65536u,
+                [=](keel::usize beg, keel::usize end) {
+                    for (keel::usize i = beg; i < end; ++i)
+                        dst[i] = keel::as<keel::f64>(src[i]);
+                }, numkit::detail::kElementwiseMaxWorkers);
+        } else {
+            for (keel::usize i = 0u; i < nq; ++i) dst[i] = Q.elemAsDouble(i);
+        }
+        return buf.as_ref();
+    };
+
+    keel::Array<keel::f64> xqv(scratch.allocator());
+    keel::Array<keel::f64> yqv(scratch.allocator());
+    keel::Array<keel::f64> zqv(scratch.allocator());
+    const keel::ArrayRef<keel::f64> xqRef = asDoubleRef(Xq, xqv);
+    const keel::ArrayRef<keel::f64> yqRef = asDoubleRef(Yq, yqv);
+    const keel::ArrayRef<keel::f64> zqRef = asDoubleRef(Zq, zqv);
+
+    Value out          = ops::createLikeUninit(Xq, ValueType::DOUBLE, mr);
+    keel::f64 *outData = out.doubleDataMut();
+    const keel::VolRef<keel::f64> volRef({vPtr, R * C * P}, R, C, P);
+    const keel::ArrayRef<keel::f64> xgRef(xGrid, C);
+    const keel::ArrayRef<keel::f64> ygRef(yGrid, R);
+    const keel::ArrayRef<keel::f64> zgRef(zGrid, P);
+
+    numkit::detail::parallel_for(nq, 8192u,
+        [=](keel::usize beg, keel::usize end) {
+            const keel::usize len = end - beg;
+            (void)stem::interp::interp3_pointwise(
+                volRef, xgRef, ygRef, zgRef,
+                keel::ArrayRef<keel::f64>(xqRef.data() + beg, len),
+                keel::ArrayRef<keel::f64>(yqRef.data() + beg, len),
+                keel::ArrayRef<keel::f64>(zqRef.data() + beg, len),
+                m, keel::MutArrayRef<keel::f64>(outData + beg, len));
+        });
     return out;
 }
 

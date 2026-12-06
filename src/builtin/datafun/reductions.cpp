@@ -38,52 +38,145 @@ namespace numkit::builtin {
 // Reductions (single-return) — sum / prod / mean
 // ════════════════════════════════════════════════════════════════════════
 
-Value sum(const Value &x, keel::Allocator *mr)
+namespace {
+
+inline Value allocReducedDoubleUninit(const Value &x, keel::i32 d, keel::Allocator *mr)
 {
-    return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr);
+    const auto &xd = x.dims();
+    const keel::i32 nd = xd.ndim();
+    if (nd >= 4) {
+        keel::usize shape[Dims::kMaxRank];
+        for (keel::i32 i = 0; i < nd; ++i)
+            shape[i] = (i + 1 == d) ? 1u : xd.dim(i);
+        return Value::matrixNDUninit(shape, nd, ValueType::DOUBLE, mr);
+    }
+    return numkit::ops::createMatrixUninit(numkit::ops::outShapeForDim(x, d),
+                                           ValueType::DOUBLE, mr);
 }
 
-Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr)
+inline keel::f64 sumScanSingleAsDouble(const keel::f32 *p, keel::usize n) noexcept
 {
-    if (dim <= 0) return sum(x, mr);
-    const keel::i32 d = numkit::ops::resolveDim(x, dim, "sum");
+    keel::f64 a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    keel::usize i = 0u;
+    for (; i + 4u <= n; i += 4u) {
+        a0 += keel::as<keel::f64>(p[i + 0u]);
+        a1 += keel::as<keel::f64>(p[i + 1u]);
+        a2 += keel::as<keel::f64>(p[i + 2u]);
+        a3 += keel::as<keel::f64>(p[i + 3u]);
+    }
+    keel::f64 acc = (a0 + a1) + (a2 + a3);
+    for (; i < n; ++i)
+        acc += keel::as<keel::f64>(p[i]);
+    return acc;
+}
 
-    // Phase P6 followup: 2D dim=2 column-pass row reduction. The
-    // applyAlongDim path gathers each row into a scratch buffer with a
-    // strided per-element copy (R reads at stride R per row, R rows ->
-    // O(R^2) accesses with bad cache locality), then scalar-sums each
-    // slice. Column-pass reads each input column contiguously and
-    // accumulates into a row-totals vector with SIMD addInto. Net cost
-    // floors at 1 read of M + 1 write of totals = roughly memory
-    // bandwidth.
-    if (d == 1 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
-        && !x.isScalar() && !x.dims().isVector()) {
-        const keel::usize R = x.dims().rows(), C = x.dims().cols();
-        auto r = Value::matrixUninit(1, C, ValueType::DOUBLE, mr);
-        keel::f64 *dst = r.doubleDataMut();
-        const keel::f64 *src = x.doubleData();
-        const keel::usize thresh = (R * C >= 65536u && C >= 2u) ? 2u : (C + 1u);
-        numkit::detail::parallel_for(C, thresh,
+inline keel::f64 sumVectorDoubleFast(const keel::f64 *src, keel::usize n)
+{
+    if (n >= 262144u) {
+        constexpr keel::usize kChunk = 65536u;
+        const keel::usize nChunks = (n + kChunk - 1u) / kChunk;
+        keel::SmallArray<keel::f64, 64> partials;
+        partials.resize(nChunks);
+        keel::f64 *pOut = partials.data();
+        numkit::detail::parallel_for(nChunks, keel::usize{2},
             [=](keel::usize c0, keel::usize c1) {
-                if (R == 2) {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::f64 *col = src + c * 2;
-                        dst[c] = col[0] + col[1];
+                for (keel::usize c = c0; c < c1; ++c) {
+                    const keel::usize s = c * kChunk;
+                    const keel::usize len = keel::min(kChunk, n - s);
+                    pOut[c] = sumScan(src + s, len);
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        keel::f64 total = 0.0;
+        for (keel::usize c = 0u; c < nChunks; ++c)
+            total += pOut[c];
+        return total;
+    }
+    return sumScan(src, n);
+}
+
+Value tryFastSumMeanAlongDimND(const Value &x, keel::i32 d, bool isMean, keel::Allocator *mr)
+{
+    if (x.isEmpty() || x.isScalar() || x.dims().isVector())
+        return Value();
+    const keel::i32 nd = x.dims().ndim();
+    if (d < 1 || d > nd)
+        return Value();
+    const ValueType vt = x.type();
+    if (vt != ValueType::DOUBLE && vt != ValueType::SINGLE && vt != ValueType::LOGICAL)
+        return Value();
+
+    const keel::i32 redAxis = d - 1;
+    const keel::usize N = x.dims().dim(redAxis);
+    keel::usize B = 1u;
+    for (keel::i32 i = 0; i < redAxis; ++i) B *= x.dims().dim(i);
+    keel::usize O = 1u;
+    for (keel::i32 i = redAxis + 1; i < nd; ++i) O *= x.dims().dim(i);
+    const keel::usize total = B * N * O;
+    const keel::f64 denom = isMean ? keel::as<keel::f64>(N) : 1.0;
+
+    Value r = allocReducedDoubleUninit(x, d, mr);
+    keel::f64 *dst = r.doubleDataMut();
+
+    if (vt == ValueType::DOUBLE) {
+        const keel::f64 *src = x.doubleData();
+        if (B == 1u) {
+            const keel::usize thresh = (total >= 65536u && O >= 2u) ? 2u : (O + 1u);
+            numkit::detail::parallel_for(O, thresh,
+                [=](keel::usize o0, keel::usize o1) {
+                    if (!isMean && N == 2u) {
+                        for (keel::usize o = o0; o < o1; ++o) {
+                            const keel::f64 *col = src + o * 2u;
+                            dst[o] = col[0] + col[1];
+                        }
+                    } else if (!isMean && N == 3u) {
+                        for (keel::usize o = o0; o < o1; ++o) {
+                            const keel::f64 *col = src + o * 3u;
+                            dst[o] = (col[0] + col[1]) + col[2];
+                        }
+                    } else if (N >= 64u) {
+                        if (isMean) {
+                            for (keel::usize o = o0; o < o1; ++o)
+                                dst[o] = sumScan(src + o * N, N) / denom;
+                        } else {
+                            for (keel::usize o = o0; o < o1; ++o)
+                                dst[o] = sumScan(src + o * N, N);
+                        }
+                    } else {
+                        for (keel::usize o = o0; o < o1; ++o) {
+                            const keel::f64 *col = src + o * N;
+                            keel::f64 acc = 0.0;
+                            for (keel::usize i = 0u; i < N; ++i) acc += col[i];
+                            dst[o] = isMean ? (acc / denom) : acc;
+                        }
                     }
-                } else if (R == 3) {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::f64 *col = src + c * 3;
-                        dst[c] = (col[0] + col[1]) + col[2];
-                    }
-                } else if (R >= 64) {
-                    for (keel::usize c = c0; c < c1; ++c)
-                        dst[c] = sumScan(src + c * R, R);
-                } else {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::f64 *col = src + c * R;
-                        keel::f64 acc = 0.0;
-                        for (keel::usize i = 0; i < R; ++i) acc += col[i];
-                        dst[c] = acc;
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+            return r;
+        }
+
+        constexpr keel::usize kStrip = 128u;
+        const keel::usize nStrips = (B + kStrip - 1u) / kStrip;
+        const keel::usize nTasks  = O * nStrips;
+        const keel::usize thresh  = (total >= 65536u && nTasks >= 2u) ? 2u : (nTasks + 1u);
+        numkit::detail::parallel_for(nTasks, thresh,
+            [=](keel::usize t0, keel::usize t1) {
+                keel::f64 accBuf[kStrip];
+                for (keel::usize t = t0; t < t1; ++t) {
+                    const keel::usize o   = t / nStrips;
+                    const keel::usize s   = t % nStrips;
+                    const keel::usize b0  = s * kStrip;
+                    const keel::usize len = keel::min(kStrip, B - b0);
+                    keel::mem_zero(accBuf, len * sizeof(keel::f64));
+                    const keel::f64 *oBase = src + o * N * B + b0;
+                    for (keel::usize k = 0u; k < N; ++k)
+                        addInto(accBuf, oBase + k * B, len);
+                    keel::f64 *outPtr = dst + o * B + b0;
+                    if (isMean) {
+                        for (keel::usize i = 0u; i < len; ++i)
+                            outPtr[i] = accBuf[i] / denom;
+                    } else {
+                        keel::copy(accBuf, accBuf + len, outPtr);
                     }
                 }
             },
@@ -91,77 +184,130 @@ Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr)
         return r;
     }
 
-    if (d == 2 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
-        && !x.isScalar() && !x.dims().isVector()) {
-        const keel::usize R = x.dims().rows(), C = x.dims().cols();
-        auto r = Value::matrix(R, 1, ValueType::DOUBLE, mr);
-        keel::f64 *totals = r.doubleDataMut();
-        const keel::f64 *src = x.doubleData();
-        constexpr keel::usize kRowStrip = 128u;
-        const keel::usize nStrips = (R + kRowStrip - 1u) / kRowStrip;
-        const keel::usize thresh = (R * C >= 65536u && nStrips >= 2u) ? 2u : (nStrips + 1u);
-        numkit::detail::parallel_for(nStrips, thresh,
-            [=](keel::usize s0, keel::usize s1) {
-                const keel::usize r0 = s0 * kRowStrip;
-                const keel::usize r1 = keel::min(R, s1 * kRowStrip);
-                const keel::usize len = r1 - r0;
-                for (keel::usize c = 0; c < C; ++c)
-                    addInto(totals + r0, src + c * R + r0, len);
+    if (vt == ValueType::SINGLE) {
+        const keel::f32 *src = x.singleData();
+        if (B == 1u) {
+            const keel::usize thresh = (total >= 65536u && O >= 2u) ? 2u : (O + 1u);
+            numkit::detail::parallel_for(O, thresh,
+                [=](keel::usize o0, keel::usize o1) {
+                    for (keel::usize o = o0; o < o1; ++o) {
+                        const keel::f64 s = sumScanSingleAsDouble(src + o * N, N);
+                        dst[o] = isMean ? (s / denom) : s;
+                    }
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+            return r;
+        }
+
+        constexpr keel::usize kStrip = 128u;
+        const keel::usize nStrips = (B + kStrip - 1u) / kStrip;
+        const keel::usize nTasks  = O * nStrips;
+        const keel::usize thresh  = (total >= 65536u && nTasks >= 2u) ? 2u : (nTasks + 1u);
+        numkit::detail::parallel_for(nTasks, thresh,
+            [=](keel::usize t0, keel::usize t1) {
+                keel::f64 accBuf[kStrip];
+                for (keel::usize t = t0; t < t1; ++t) {
+                    const keel::usize o   = t / nStrips;
+                    const keel::usize s   = t % nStrips;
+                    const keel::usize b0  = s * kStrip;
+                    const keel::usize len = keel::min(kStrip, B - b0);
+                    keel::mem_zero(accBuf, len * sizeof(keel::f64));
+                    const keel::f32 *oBase = src + o * N * B + b0;
+                    for (keel::usize k = 0u; k < N; ++k) {
+                        const keel::f32 *row = oBase + k * B;
+                        for (keel::usize i = 0u; i < len; ++i)
+                            accBuf[i] += keel::as<keel::f64>(row[i]);
+                    }
+                    keel::f64 *outPtr = dst + o * B + b0;
+                    if (isMean) {
+                        for (keel::usize i = 0u; i < len; ++i)
+                            outPtr[i] = accBuf[i] / denom;
+                    } else {
+                        keel::copy(accBuf, accBuf + len, outPtr);
+                    }
+                }
             },
             numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
 
-    if (x.type() == ValueType::LOGICAL && x.dims().ndim() == 2
-        && !x.isScalar() && !x.dims().isVector()) {
-        const keel::usize R = x.dims().rows(), C = x.dims().cols();
-        const keel::u8 *src = x.logicalData();
-        if (d == 1) {
-            auto r = Value::matrixUninit(1, C, ValueType::DOUBLE, mr);
-            keel::f64 *dst = r.doubleDataMut();
-            const keel::usize thresh = (R * C >= 65536u && C >= 2u) ? 2u : (C + 1u);
-            numkit::detail::parallel_for(C, thresh,
-                [=](keel::usize c0, keel::usize c1) {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::u8 *col = src + c * R;
-                        keel::usize cnt = 0;
-                        for (keel::usize i = 0; i < R; ++i)
-                            cnt += keel::as<keel::usize>(col[i] != 0u);
-                        dst[c] = keel::as<keel::f64>(cnt);
-                    }
-                },
-                numkit::detail::kElementwiseMaxWorkers);
-            return r;
-        }
-        if (d == 2) {
-            auto r = Value::matrixUninit(R, 1, ValueType::DOUBLE, mr);
-            keel::f64 *dst = r.doubleDataMut();
-            constexpr keel::usize kRowStrip = 256u;
-            const keel::usize nStrips = (R + kRowStrip - 1u) / kRowStrip;
-            const keel::usize thresh = (R * C >= 65536u && nStrips >= 2u) ? 2u : (nStrips + 1u);
-            numkit::detail::parallel_for(nStrips, thresh,
-                [=](keel::usize s0, keel::usize s1) {
-                    keel::usize counts[kRowStrip];
-                    for (keel::usize s = s0; s < s1; ++s) {
-                        const keel::usize r0 = s * kRowStrip;
-                        const keel::usize r1 = keel::min(R, r0 + kRowStrip);
-                        const keel::usize len = r1 - r0;
-                        keel::mem_zero(counts, len * sizeof(keel::usize));
-                        for (keel::usize c = 0; c < C; ++c) {
-                            const keel::u8 *col = src + c * R + r0;
-                            for (keel::usize i = 0; i < len; ++i)
-                                counts[i] += keel::as<keel::usize>(col[i] != 0u);
-                        }
-                        for (keel::usize i = 0; i < len; ++i)
-                            dst[r0 + i] = keel::as<keel::f64>(counts[i]);
-                    }
-                },
-                numkit::detail::kElementwiseMaxWorkers);
-            return r;
-        }
+    // ValueType::LOGICAL
+    const keel::u8 *src = x.logicalData();
+    if (B == 1u) {
+        const keel::usize thresh = (total >= 65536u && O >= 2u) ? 2u : (O + 1u);
+        numkit::detail::parallel_for(O, thresh,
+            [=](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    const keel::u8 *col = src + o * N;
+                    keel::usize cnt = 0u;
+                    for (keel::usize i = 0u; i < N; ++i)
+                        cnt += keel::as<keel::usize>(col[i] != 0u);
+                    const keel::f64 val = keel::as<keel::f64>(cnt);
+                    dst[o] = isMean ? (val / denom) : val;
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return r;
     }
 
-    // Generic dim path (1D, 3D, dim=1, dim=3) — slice through scratch.
+    constexpr keel::usize kStrip = 256u;
+    const keel::usize nStrips = (B + kStrip - 1u) / kStrip;
+    const keel::usize nTasks  = O * nStrips;
+    const keel::usize thresh  = (total >= 65536u && nTasks >= 2u) ? 2u : (nTasks + 1u);
+    numkit::detail::parallel_for(nTasks, thresh,
+        [=](keel::usize t0, keel::usize t1) {
+            keel::usize counts[kStrip];
+            for (keel::usize t = t0; t < t1; ++t) {
+                const keel::usize o   = t / nStrips;
+                const keel::usize s   = t % nStrips;
+                const keel::usize b0  = s * kStrip;
+                const keel::usize len = keel::min(kStrip, B - b0);
+                keel::mem_zero(counts, len * sizeof(keel::usize));
+                const keel::u8 *oBase = src + o * N * B + b0;
+                for (keel::usize k = 0u; k < N; ++k) {
+                    const keel::u8 *row = oBase + k * B;
+                    for (keel::usize i = 0u; i < len; ++i)
+                        counts[i] += keel::as<keel::usize>(row[i] != 0u);
+                }
+                keel::f64 *outPtr = dst + o * B + b0;
+                if (isMean) {
+                    for (keel::usize i = 0u; i < len; ++i)
+                        outPtr[i] = keel::as<keel::f64>(counts[i]) / denom;
+                } else {
+                    for (keel::usize i = 0u; i < len; ++i)
+                        outPtr[i] = keel::as<keel::f64>(counts[i]);
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+    return r;
+}
+
+} // namespace
+
+Value sum(const Value &x, keel::Allocator *mr)
+{
+    if (x.isEmpty())
+        return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr);
+    if (x.isScalar() || x.dims().isVector()) {
+        if (x.type() == ValueType::DOUBLE && x.numel() >= 64u)
+            return Value::scalar(sumVectorDoubleFast(x.doubleData(), x.numel()), mr);
+        if (x.type() == ValueType::SINGLE && x.numel() >= 64u)
+            return Value::scalar(sumScanSingleAsDouble(x.singleData(), x.numel()), mr);
+        return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr);
+    }
+    return sum(x, numkit::ops::firstNonSingletonDim(x), mr);
+}
+
+Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr)
+{
+    if (dim <= 0) return sum(x, mr);
+    const keel::i32 d = numkit::ops::resolveDim(x, dim, "sum");
+    {
+        Value fast = tryFastSumMeanAlongDimND(x, d, /*isMean=*/false, mr);
+        if (!fast.isUnset()) return fast;
+    }
+
     return numkit::ops::applyAlongDim(x, d,
         [](keel::usize, keel::f64 *slice, keel::usize n) {
             keel::f64 acc = 0.0;
@@ -172,7 +318,9 @@ Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr)
 
 Value prod(const Value &x, keel::Allocator *mr)
 {
-    return reduce(x, [](keel::f64 a, keel::f64 b) { return a * b; }, 1.0, mr);
+    if (x.isEmpty() || x.isScalar() || x.dims().isVector())
+        return reduce(x, [](keel::f64 a, keel::f64 b) { return a * b; }, 1.0, mr);
+    return prod(x, numkit::ops::firstNonSingletonDim(x), mr);
 }
 
 Value prod(const Value &x, keel::i32 dim, keel::Allocator *mr)
@@ -189,60 +337,29 @@ Value prod(const Value &x, keel::i32 dim, keel::Allocator *mr)
 
 Value mean(const Value &x, keel::Allocator *mr)
 {
-    return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr, /*meanMode=*/true);
+    if (x.isEmpty())
+        return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr, /*meanMode=*/true);
+    if (x.isScalar() || x.dims().isVector()) {
+        if (x.type() == ValueType::DOUBLE && x.numel() >= 64u) {
+            const keel::f64 s = sumVectorDoubleFast(x.doubleData(), x.numel());
+            return Value::scalar(s / keel::as<keel::f64>(x.numel()), mr);
+        }
+        if (x.type() == ValueType::SINGLE && x.numel() >= 64u) {
+            const keel::f64 s = sumScanSingleAsDouble(x.singleData(), x.numel());
+            return Value::scalar(s / keel::as<keel::f64>(x.numel()), mr);
+        }
+        return reduce(x, [](keel::f64 a, keel::f64 b) { return a + b; }, 0.0, mr, /*meanMode=*/true);
+    }
+    return mean(x, numkit::ops::firstNonSingletonDim(x), mr);
 }
 
 Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr)
 {
     if (dim <= 0) return mean(x, mr);
     const keel::i32 d = numkit::ops::resolveDim(x, dim, "mean");
-    if (d == 1 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
-        && !x.isScalar() && !x.dims().isVector()) {
-        const keel::usize R = x.dims().rows(), C = x.dims().cols();
-        auto r = Value::matrixUninit(1, C, ValueType::DOUBLE, mr);
-        keel::f64 *dst = r.doubleDataMut();
-        const keel::f64 *src = x.doubleData();
-        const keel::f64 denom = keel::as<keel::f64>(R);
-        const keel::usize thresh = (R * C >= 65536u && C >= 2u) ? 2u : (C + 1u);
-        numkit::detail::parallel_for(C, thresh,
-            [=](keel::usize c0, keel::usize c1) {
-                if (R >= 64) {
-                    for (keel::usize c = c0; c < c1; ++c)
-                        dst[c] = sumScan(src + c * R, R) / denom;
-                } else {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::f64 *col = src + c * R;
-                        keel::f64 acc = 0.0;
-                        for (keel::usize i = 0; i < R; ++i) acc += col[i];
-                        dst[c] = acc / denom;
-                    }
-                }
-            },
-            numkit::detail::kElementwiseMaxWorkers);
-        return r;
-    }
-    if (d == 2 && x.type() == ValueType::DOUBLE && x.dims().ndim() == 2
-        && !x.isScalar() && !x.dims().isVector()) {
-        const keel::usize R = x.dims().rows(), C = x.dims().cols();
-        auto r = Value::matrix(R, 1, ValueType::DOUBLE, mr);
-        keel::f64 *totals = r.doubleDataMut();
-        const keel::f64 *src = x.doubleData();
-        const keel::f64 denom = keel::as<keel::f64>(C);
-        constexpr keel::usize kRowStrip = 128u;
-        const keel::usize nStrips = (R + kRowStrip - 1u) / kRowStrip;
-        const keel::usize thresh = (R * C >= 65536u && nStrips >= 2u) ? 2u : (nStrips + 1u);
-        numkit::detail::parallel_for(nStrips, thresh,
-            [=](keel::usize s0, keel::usize s1) {
-                const keel::usize r0 = s0 * kRowStrip;
-                const keel::usize r1 = keel::min(R, s1 * kRowStrip);
-                const keel::usize len = r1 - r0;
-                for (keel::usize c = 0; c < C; ++c)
-                    addInto(totals + r0, src + c * R + r0, len);
-                for (keel::usize i = r0; i < r1; ++i)
-                    totals[i] /= denom;
-            },
-            numkit::detail::kElementwiseMaxWorkers);
-        return r;
+    {
+        Value fast = tryFastSumMeanAlongDimND(x, d, /*isMean=*/true, mr);
+        if (!fast.isUnset()) return fast;
     }
     return numkit::ops::applyAlongDim(x, d,
         [](keel::usize, keel::f64 *slice, keel::usize n) {

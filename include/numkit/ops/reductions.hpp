@@ -26,6 +26,7 @@
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/format.h>
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/value_factory.hpp>
 
 #include <numkit/value/error.hpp>
@@ -106,66 +107,152 @@ inline keel::usize sliceCountForDim(const Value &x, keel::i32 dim)
 // NOTE: F is called once per output element. For multi-output ops
 // (like mode returning value+count) the caller must allocate two
 // MValues and capture both buffers in F's closure.
+namespace detail {
+
+// Unified rank-agnostic (B = inner stride, sliceLen, O = outer blocks)
+// slice visitor with automatic multi-threading and 32x32 cache-blocked
+// transpose gather when B > 1 so strided reductions (dim >= 2 on 2D/3D/ND)
+// read contiguous cache lines instead of thrashing L1/TLB.
+template <typename VisitFn>
+void forEachSliceBNO(const Value &x, keel::usize B, keel::usize sliceLen,
+                     keel::usize O, VisitFn &&visit, keel::Allocator *mr = nullptr)
+{
+    if (B == 0u || O == 0u) return;
+    if (sliceLen == 0u) {
+        const keel::usize nOut = B * O;
+        for (keel::usize idx = 0u; idx < nOut; ++idx)
+            visit(idx, nullptr, 0u);
+        return;
+    }
+    const bool fastDouble = (x.type() == ValueType::DOUBLE);
+    const keel::f64 *src = fastDouble ? x.doubleData() : nullptr;
+    const bool fastSingle = (x.type() == ValueType::SINGLE);
+    const keel::f32 *srcF = fastSingle ? x.singleData() : nullptr;
+    const keel::usize total = B * sliceLen * O;
+
+    if (B == 1u) {
+        if (total >= 32768u && O >= 2u) {
+            numkit::detail::parallel_for(O, keel::usize{2},
+                [&](keel::usize o0, keel::usize o1) {
+                    keel::ArenaTemp wArena = keel::get_scratch();
+                    keel::Array<keel::f64> scratch(sliceLen, wArena.allocator());
+                    keel::f64 *sPtr = scratch.data();
+                    for (keel::usize o = o0; o < o1; ++o) {
+                        const keel::usize base = o * sliceLen;
+                        if (fastDouble) {
+                            keel::copy(src + base, src + base + sliceLen, sPtr);
+                        } else if (fastSingle) {
+                            for (keel::usize k = 0; k < sliceLen; ++k)
+                                sPtr[k] = keel::as<keel::f64>(srcF[base + k]);
+                        } else {
+                            for (keel::usize k = 0; k < sliceLen; ++k)
+                                sPtr[k] = x.elemAsDouble(base + k);
+                        }
+                        visit(o, sPtr, sliceLen);
+                    }
+                },
+                numkit::detail::kElementwiseMaxWorkers);
+            return;
+        }
+        keel::Array<keel::f64> scratch(sliceLen, mr);
+        keel::f64 *sPtr = scratch.data();
+        for (keel::usize o = 0; o < O; ++o) {
+            const keel::usize base = o * sliceLen;
+            if (fastDouble) {
+                keel::copy(src + base, src + base + sliceLen, sPtr);
+            } else if (fastSingle) {
+                for (keel::usize k = 0; k < sliceLen; ++k)
+                    sPtr[k] = keel::as<keel::f64>(srcF[base + k]);
+            } else {
+                for (keel::usize k = 0; k < sliceLen; ++k)
+                    sPtr[k] = x.elemAsDouble(base + k);
+            }
+            visit(o, sPtr, sliceLen);
+        }
+        return;
+    }
+
+    constexpr keel::usize kTileB = 32u;
+    constexpr keel::usize kTileK = 32u;
+    const keel::usize nBTiles = (B + kTileB - 1u) / kTileB;
+    const keel::usize nTasks  = O * nBTiles;
+
+    auto runTileRange = [&](keel::usize t0, keel::usize t1, keel::Allocator *alloc) {
+        const keel::usize bufCap = keel::min(B, kTileB) * sliceLen;
+        keel::Array<keel::f64> tileBuf(bufCap, alloc);
+        keel::f64 *tPtr = tileBuf.data();
+        for (keel::usize t = t0; t < t1; ++t) {
+            const keel::usize o    = t / nBTiles;
+            const keel::usize bt   = t % nBTiles;
+            const keel::usize b0   = bt * kTileB;
+            const keel::usize bLen = keel::min(kTileB, B - b0);
+            const keel::usize oBase = o * sliceLen * B + b0;
+
+            if (fastDouble) {
+                for (keel::usize k0 = 0; k0 < sliceLen; k0 += kTileK) {
+                    const keel::usize kLen = keel::min(kTileK, sliceLen - k0);
+                    for (keel::usize dk = 0; dk < kLen; ++dk) {
+                        const keel::usize k = k0 + dk;
+                        const keel::f64 *row = src + oBase + k * B;
+                        for (keel::usize db = 0; db < bLen; ++db)
+                            tPtr[db * sliceLen + k] = row[db];
+                    }
+                }
+            } else if (fastSingle) {
+                for (keel::usize k0 = 0; k0 < sliceLen; k0 += kTileK) {
+                    const keel::usize kLen = keel::min(kTileK, sliceLen - k0);
+                    for (keel::usize dk = 0; dk < kLen; ++dk) {
+                        const keel::usize k = k0 + dk;
+                        const keel::f32 *row = srcF + oBase + k * B;
+                        for (keel::usize db = 0; db < bLen; ++db)
+                            tPtr[db * sliceLen + k] = keel::as<keel::f64>(row[db]);
+                    }
+                }
+            } else {
+                for (keel::usize k0 = 0; k0 < sliceLen; k0 += kTileK) {
+                    const keel::usize kLen = keel::min(kTileK, sliceLen - k0);
+                    for (keel::usize dk = 0; dk < kLen; ++dk) {
+                        const keel::usize k = k0 + dk;
+                        const keel::usize rowIdx = oBase + k * B;
+                        for (keel::usize db = 0; db < bLen; ++db)
+                            tPtr[db * sliceLen + k] = x.elemAsDouble(rowIdx + db);
+                    }
+                }
+            }
+
+            for (keel::usize db = 0; db < bLen; ++db) {
+                const keel::usize outIdx = o * B + b0 + db;
+                visit(outIdx, tPtr + db * sliceLen, sliceLen);
+            }
+        }
+    };
+
+    if (total >= 32768u && nTasks >= 2u) {
+        numkit::detail::parallel_for(nTasks, keel::usize{2},
+            [&](keel::usize t0, keel::usize t1) {
+                keel::ArenaTemp wArena = keel::get_scratch();
+                runTileRange(t0, t1, wArena.allocator());
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+    } else {
+        runTileRange(0u, nTasks, mr);
+    }
+}
+
+} // namespace detail
+
 template <typename F>
 void forEachSlice(const Value &x, keel::i32 dim, F &&f,
                   keel::Allocator *mr = nullptr)
 {
     const auto &d = x.dims();
-    const keel::usize R = d.rows(), C = d.cols(), P = d.is3D() ? d.pages() : 1;
-    const keel::usize N = sliceLenForDim(x, dim);
-    const bool fastDouble = (x.type() == ValueType::DOUBLE);
-    const keel::f64 *src = fastDouble ? x.doubleData() : nullptr;
-
-    keel::Array<keel::f64> scratch(N, mr);
-
+    const keel::usize R = d.rows(), C = d.cols(), P = d.is3D() ? d.pages() : 1u;
     if (dim == 1) {
-        // Slice = a column (or column within a page). Stride = 1.
-        keel::usize outIdx = 0;
-        for (keel::usize pp = 0; pp < P; ++pp) {
-            for (keel::usize c = 0; c < C; ++c) {
-                const keel::usize base = pp * R * C + c * R;
-                if (fastDouble) {
-                    keel::copy(src + base, src + base + N, scratch.data());
-                } else {
-                    for (keel::usize k = 0; k < N; ++k)
-                        scratch[k] = x.elemAsDouble(base + k);
-                }
-                f(outIdx, scratch.data(), N);
-                ++outIdx;
-            }
-        }
+        detail::forEachSliceBNO(x, 1u, R, C * P, keel::forward<F>(f), mr);
     } else if (dim == 2) {
-        // Slice = a row (within a page). Stride = R.
-        keel::usize outIdx = 0;
-        for (keel::usize pp = 0; pp < P; ++pp) {
-            for (keel::usize r = 0; r < R; ++r) {
-                if (fastDouble) {
-                    for (keel::usize c = 0; c < C; ++c)
-                        scratch[c] = src[pp * R * C + c * R + r];
-                } else {
-                    for (keel::usize c = 0; c < C; ++c)
-                        scratch[c] = x.elemAsDouble(pp * R * C + c * R + r);
-                }
-                f(outIdx, scratch.data(), N);
-                ++outIdx;
-            }
-        }
+        detail::forEachSliceBNO(x, R, C, P, keel::forward<F>(f), mr);
     } else if (dim == 3) {
-        // Slice = pages at fixed (r,c). Stride = R*C. Only meaningful for 3D.
-        keel::usize outIdx = 0;
-        for (keel::usize c = 0; c < C; ++c) {
-            for (keel::usize r = 0; r < R; ++r) {
-                if (fastDouble) {
-                    for (keel::usize pp = 0; pp < P; ++pp)
-                        scratch[pp] = src[pp * R * C + c * R + r];
-                } else {
-                    for (keel::usize pp = 0; pp < P; ++pp)
-                        scratch[pp] = x.elemAsDouble(pp * R * C + c * R + r);
-                }
-                f(outIdx, scratch.data(), N);
-                ++outIdx;
-            }
-        }
+        detail::forEachSliceBNO(x, R * C, P, 1u, keel::forward<F>(f), mr);
     }
 }
 
@@ -199,46 +286,15 @@ void forEachSliceND(const Value &x, keel::i32 dim, keel::f64 *dst, F &&f,
     const auto &d = x.dims();
     const keel::i32 redAxis = dim - 1;
     const keel::usize sliceLen = d.dim(redAxis);
-    keel::usize B = 1;
+    keel::usize B = 1u;
     for (keel::i32 i = 0; i < redAxis; ++i) B *= d.dim(i);
-    keel::usize O = 1;
+    keel::usize O = 1u;
     for (keel::i32 i = redAxis + 1; i < d.ndim(); ++i) O *= d.dim(i);
 
-    const bool fastDouble = (x.type() == ValueType::DOUBLE);
-    const keel::f64 *src = fastDouble ? x.doubleData() : nullptr;
-    keel::Array<keel::f64> scratch(sliceLen, mr);
-    if (B == 1) {
-        // Reducing axis 0 → contiguous gather.
-        if (fastDouble) {
-            for (keel::usize o = 0; o < O; ++o) {
-                const keel::f64 *base = src + o * sliceLen;
-                keel::copy(base, base + sliceLen, scratch.data());
-                dst[o] = f(o, scratch.data(), sliceLen);
-            }
-        } else {
-            for (keel::usize o = 0; o < O; ++o) {
-                const keel::usize base = o * sliceLen;
-                for (keel::usize k = 0; k < sliceLen; ++k)
-                    scratch[k] = x.elemAsDouble(base + k);
-                dst[o] = f(o, scratch.data(), sliceLen);
-            }
-        }
-        return;
-    }
-    for (keel::usize o = 0; o < O; ++o) {
-        for (keel::usize b = 0; b < B; ++b) {
-            const keel::usize base = o * sliceLen * B + b;
-            if (fastDouble) {
-                for (keel::usize k = 0; k < sliceLen; ++k)
-                    scratch[k] = src[base + k * B];
-            } else {
-                for (keel::usize k = 0; k < sliceLen; ++k)
-                    scratch[k] = x.elemAsDouble(base + k * B);
-            }
-            const keel::usize outIdx = o * B + b;
-            dst[outIdx] = f(outIdx, scratch.data(), sliceLen);
-        }
-    }
+    detail::forEachSliceBNO(x, B, sliceLen, O,
+        [&](keel::usize outIdx, keel::f64 *slice, keel::usize n) {
+            dst[outIdx] = f(outIdx, slice, n);
+        }, mr);
 }
 
 // applyAlongDim: most common case — F maps a slice to a single double.
@@ -267,17 +323,7 @@ Value applyAlongDim(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr = 
     // Trailing-singleton dim (> ndim): every element is its own length-1 slice,
     // output preserves the input shape.
     if (dim > x.dims().ndim()) {
-        Value out;
-        if (x.dims().ndim() >= 4) {
-            const auto &d = x.dims();
-            keel::Array<keel::usize> shape(d.ndim(), scratch.allocator());
-            for (keel::i32 i = 0; i < d.ndim(); ++i) shape[i] = d.dim(i);
-            out = Value::matrixND(shape.data(), d.ndim(), ValueType::DOUBLE, mr);
-        } else {
-            const auto &d = x.dims();
-            out = createMatrix({d.rows(), d.cols(), d.is3D() ? d.pages() : 0},
-                               ValueType::DOUBLE, mr);
-        }
+        Value out = createForDimsUninit(x.dims(), ValueType::DOUBLE, mr);
         keel::f64 *dst = out.doubleDataMut();
         const keel::usize n = x.numel();
         for (keel::usize i = 0; i < n; ++i) {
@@ -289,15 +335,15 @@ Value applyAlongDim(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr = 
     // ND fallback for rank ≥ 4. dim out-of-range was already handled above.
     if (x.dims().ndim() >= 4 && dim >= 1 && dim <= x.dims().ndim()) {
         auto shape = outShapeForDimND(x, dim, scratch.allocator());
-        Value out = Value::matrixND(shape.data(),
-                                      keel::as<keel::i32>(shape.size()),
-                                      ValueType::DOUBLE, mr);
+        Value out = Value::matrixNDUninit(shape.data(),
+                                          keel::as<keel::i32>(shape.size()),
+                                          ValueType::DOUBLE, mr);
         keel::f64 *dst = out.doubleDataMut();
         forEachSliceND(x, dim, dst, keel::forward<F>(f), scratch.allocator());
         return out;
     }
     auto outShape = outShapeForDim(x, dim);
-    Value out = createMatrix(outShape, ValueType::DOUBLE, mr);
+    Value out = createMatrixUninit(outShape, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     forEachSlice(x, dim, [&](keel::usize outIdx, keel::f64 *slice, keel::usize n) {
         dst[outIdx] = f(outIdx, slice, n);
@@ -331,19 +377,8 @@ applyAlongDimWithIndex(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr
     }
     // Trailing-singleton dim (> ndim): every element is its own length-1 slice.
     if (dim > x.dims().ndim()) {
-        Value out, outIdx;
-        if (x.dims().ndim() >= 4) {
-            const auto &d = x.dims();
-            keel::Array<keel::usize> shape(d.ndim(), scratch.allocator());
-            for (keel::i32 i = 0; i < d.ndim(); ++i) shape[i] = d.dim(i);
-            out    = Value::matrixND(shape.data(), d.ndim(), ValueType::DOUBLE, mr);
-            outIdx = Value::matrixND(shape.data(), d.ndim(), ValueType::DOUBLE, mr);
-        } else {
-            const auto &d = x.dims();
-            DimsArg sh{d.rows(), d.cols(), d.is3D() ? d.pages() : 0};
-            out    = createMatrix(sh, ValueType::DOUBLE, mr);
-            outIdx = createMatrix(sh, ValueType::DOUBLE, mr);
-        }
+        Value out    = createForDimsUninit(x.dims(), ValueType::DOUBLE, mr);
+        Value outIdx = createForDimsUninit(x.dims(), ValueType::DOUBLE, mr);
         keel::f64 *dst  = out.doubleDataMut();
         keel::f64 *dstI = outIdx.doubleDataMut();
         const keel::usize n = x.numel();
@@ -359,12 +394,12 @@ applyAlongDimWithIndex(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr
     // ND fallback (rank ≥ 4)
     if (x.dims().ndim() >= 4 && dim >= 1 && dim <= x.dims().ndim()) {
         auto shape = outShapeForDimND(x, dim, scratch.allocator());
-        Value out    = Value::matrixND(shape.data(),
-                                         keel::as<keel::i32>(shape.size()),
-                                         ValueType::DOUBLE, mr);
-        Value outIdx = Value::matrixND(shape.data(),
-                                         keel::as<keel::i32>(shape.size()),
-                                         ValueType::DOUBLE, mr);
+        Value out    = Value::matrixNDUninit(shape.data(),
+                                             keel::as<keel::i32>(shape.size()),
+                                             ValueType::DOUBLE, mr);
+        Value outIdx = Value::matrixNDUninit(shape.data(),
+                                             keel::as<keel::i32>(shape.size()),
+                                             ValueType::DOUBLE, mr);
         keel::f64 *dst  = out.doubleDataMut();
         keel::f64 *dstI = outIdx.doubleDataMut();
         forEachSliceND(x, dim, dst,
@@ -377,8 +412,8 @@ applyAlongDimWithIndex(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr
         return {keel::move(out), keel::move(outIdx)};
     }
     auto outShape = outShapeForDim(x, dim);
-    Value out = createMatrix(outShape, ValueType::DOUBLE, mr);
-    Value outIdx = createMatrix(outShape, ValueType::DOUBLE, mr);
+    Value out = createMatrixUninit(outShape, ValueType::DOUBLE, mr);
+    Value outIdx = createMatrixUninit(outShape, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     keel::f64 *dstI = outIdx.doubleDataMut();
     forEachSlice(x, dim, [&](keel::usize outOff, keel::f64 *slice, keel::usize n) {

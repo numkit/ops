@@ -14,6 +14,7 @@
 #include <keel/thread_pool.h>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/reductions.hpp>  // engine-free numkit::builtin::detail dim-infra (ops re-export)
 
 #include <keel/tuple.h>
@@ -132,41 +133,101 @@ inline Value makeScalarT(T v, ValueType outType, keel::Allocator *mr)
 template <typename T, typename Cmp>
 void minMaxAlongDim(const Value &x, keel::i32 redDim, T *dst, keel::f64 *dstI, Cmp cmp, bool typeMatch, keel::Allocator *mr)
 {
+    (void)mr;
     const auto &d = x.dims();
     const keel::i32 redAxis = redDim - 1;
     const keel::usize sliceLen = d.dim(redAxis);
-    keel::usize B = 1;
+    keel::usize B = 1u;
     for (keel::i32 i = 0; i < redAxis; ++i) B *= d.dim(i);
-    keel::usize O = 1;
+    keel::usize O = 1u;
     for (keel::i32 i = redAxis + 1; i < d.ndim(); ++i) O *= d.dim(i);
 
-    if (sliceLen == 0) return;  // empty slice — caller has set output to defaults
+    if (sliceLen == 0u || B == 0u || O == 0u) return;
+    const keel::usize total = B * sliceLen * O;
+    const T *rawSrc = typeMatch ? static_cast<const T *>(x.rawData()) : nullptr;
 
-    keel::Array<T> scratch(sliceLen, mr);
-    auto runSlice = [&](keel::usize outIdx, keel::usize baseOff, keel::usize stride) {
-        for (keel::usize k = 0; k < sliceLen; ++k)
-            scratch[k] = readSrcAsT<T>(x, baseOff + k * stride, typeMatch);
-        T best = scratch[0];
-        keel::usize bi = 0;
-        for (keel::usize k = 1; k < sliceLen; ++k)
-            if (cmp(scratch[k], best)) { best = scratch[k]; bi = k; }
-        dst[outIdx] = best;
-        dstI[outIdx] = keel::as<keel::f64>(bi + 1);
-    };
-
-    if (B == 1) {
-        // Reducing axis 0 → contiguous gather (stride = 1).
-        for (keel::usize o = 0; o < O; ++o)
-            runSlice(o, o * sliceLen, 1);
+    if (B == 1u) {
+        const keel::usize thresh = (total >= 65536u && O >= 2u) ? 2u : (O + 1u);
+        numkit::detail::parallel_for(O, thresh,
+            [&](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    const keel::usize baseOff = o * sliceLen;
+                    T best = rawSrc ? rawSrc[baseOff] : readSrcAsT<T>(x, baseOff, false);
+                    keel::usize bi = 0u;
+                    if (rawSrc) {
+                        const T *col = rawSrc + baseOff;
+                        for (keel::usize k = 1u; k < sliceLen; ++k) {
+                            const T v = col[k];
+                            if (cmp(v, best)) { best = v; bi = k; }
+                        }
+                    } else {
+                        for (keel::usize k = 1u; k < sliceLen; ++k) {
+                            const T v = readSrcAsT<T>(x, baseOff + k, false);
+                            if (cmp(v, best)) { best = v; bi = k; }
+                        }
+                    }
+                    dst[o] = best;
+                    dstI[o] = keel::as<keel::f64>(bi + 1u);
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return;
     }
-    for (keel::usize o = 0; o < O; ++o) {
-        for (keel::usize b = 0; b < B; ++b) {
-            const keel::usize base = o * sliceLen * B + b;
-            const keel::usize outIdx = o * B + b;
-            runSlice(outIdx, base, B);
-        }
-    }
+
+    constexpr keel::usize kStrip = 64u;
+    const keel::usize nStrips = (B + kStrip - 1u) / kStrip;
+    const keel::usize nTasks  = O * nStrips;
+    const keel::usize thresh  = (total >= 65536u && nTasks >= 2u) ? 2u : (nTasks + 1u);
+    numkit::detail::parallel_for(nTasks, thresh,
+        [&](keel::usize t0, keel::usize t1) {
+            T bestBuf[kStrip];
+            keel::usize idxBuf[kStrip];
+            for (keel::usize t = t0; t < t1; ++t) {
+                const keel::usize o   = t / nStrips;
+                const keel::usize s   = t % nStrips;
+                const keel::usize b0  = s * kStrip;
+                const keel::usize len = keel::min(kStrip, B - b0);
+                const keel::usize oBase = o * sliceLen * B + b0;
+                if (rawSrc) {
+                    const T *r0 = rawSrc + oBase;
+                    for (keel::usize i = 0u; i < len; ++i) {
+                        bestBuf[i] = r0[i];
+                        idxBuf[i]  = 0u;
+                    }
+                    for (keel::usize k = 1u; k < sliceLen; ++k) {
+                        const T *rk = rawSrc + oBase + k * B;
+                        for (keel::usize i = 0u; i < len; ++i) {
+                            const T v = rk[i];
+                            if (cmp(v, bestBuf[i])) {
+                                bestBuf[i] = v;
+                                idxBuf[i]  = k;
+                            }
+                        }
+                    }
+                } else {
+                    for (keel::usize i = 0u; i < len; ++i) {
+                        bestBuf[i] = readSrcAsT<T>(x, oBase + i, false);
+                        idxBuf[i]  = 0u;
+                    }
+                    for (keel::usize k = 1u; k < sliceLen; ++k) {
+                        const keel::usize kOff = oBase + k * B;
+                        for (keel::usize i = 0u; i < len; ++i) {
+                            const T v = readSrcAsT<T>(x, kOff + i, false);
+                            if (cmp(v, bestBuf[i])) {
+                                bestBuf[i] = v;
+                                idxBuf[i]  = k;
+                            }
+                        }
+                    }
+                }
+                const keel::usize outBase = o * B + b0;
+                for (keel::usize i = 0u; i < len; ++i) {
+                    dst[outBase + i]  = bestBuf[i];
+                    dstI[outBase + i] = keel::as<keel::f64>(idxBuf[i] + 1u);
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 // Construct the right-shaped (value, idx) output pair for reduction
@@ -174,13 +235,23 @@ void minMaxAlongDim(const Value &x, keel::i32 redDim, T *dst, keel::f64 *dstI, C
 inline keel::Pair<Value, Value>
 allocMinMaxOutputs(const Value &x, keel::i32 redDim, ValueType outType, keel::Allocator *mr)
 {
-    if (x.dims().ndim() >= 4 && redDim >= 1 && redDim <= x.dims().ndim()) {
+    const bool nonEmptySlice = (x.dims().dim(redDim - 1) > 0u);
+    if (x.dims().ndim() >= 4 && redDim >= 1) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         auto shape = numkit::ops::outShapeForDimND(x, redDim, scratch.allocator());
-        return {Value::matrixND(shape.data(), (keel::i32) shape.size(), outType, mr),
-                Value::matrixND(shape.data(), (keel::i32) shape.size(), ValueType::DOUBLE, mr)};
+        const keel::i32 nd = keel::as<keel::i32>(shape.size());
+        if (nonEmptySlice) {
+            return {Value::matrixNDUninit(shape.data(), nd, outType, mr),
+                    Value::matrixNDUninit(shape.data(), nd, ValueType::DOUBLE, mr)};
+        }
+        return {Value::matrixND(shape.data(), nd, outType, mr),
+                Value::matrixND(shape.data(), nd, ValueType::DOUBLE, mr)};
     }
     auto outShape = numkit::ops::outShapeForDim(x, redDim);
+    if (nonEmptySlice) {
+        return {createMatrixUninit(outShape, outType, mr),
+                createMatrixUninit(outShape, ValueType::DOUBLE, mr)};
+    }
     return {createMatrix(outShape, outType, mr),
             createMatrix(outShape, ValueType::DOUBLE, mr)};
 }
@@ -529,44 +600,122 @@ void minMaxNanAlongDim(const Value &x, keel::i32 redDim, T *dst, keel::f64 *dstI
     const auto &d = x.dims();
     const keel::i32 redAxis = redDim - 1;
     const keel::usize sliceLen = d.dim(redAxis);
-    keel::usize B = 1;
+    keel::usize B = 1u;
     for (keel::i32 i = 0; i < redAxis; ++i) B *= d.dim(i);
-    keel::usize O = 1;
+    keel::usize O = 1u;
     for (keel::i32 i = redAxis + 1; i < d.ndim(); ++i) O *= d.dim(i);
 
-    if (sliceLen == 0) return;
+    if (sliceLen == 0u || B == 0u || O == 0u) return;
+    const keel::usize total = B * sliceLen * O;
+    const T *rawSrc = typeMatch ? static_cast<const T *>(x.rawData()) : nullptr;
 
-    auto runSlice = [&](keel::usize outIdx, keel::usize baseOff, keel::usize stride) {
-        keel::usize firstValid = keel::Limits<keel::usize>::kMax;
-        T best{};
-        for (keel::usize k = 0; k < sliceLen; ++k) {
-            const T v = readSrcAsT<T>(x, baseOff + k * stride, typeMatch);
-            if (isElemNan(v)) continue;
-            if (firstValid == keel::Limits<keel::usize>::kMax) {
-                best = v; firstValid = k;
-            } else if (cmp(v, best)) {
-                best = v; firstValid = k;
-            }
-        }
-        if (firstValid == keel::Limits<keel::usize>::kMax) {
-            // All-NaN slice: NaN value, idx = 1 (MATLAB convention).
-            if constexpr (keel::IsFloatingPoint<T>)
-                dst[outIdx] = keel::Limits<T>::quiet_nan();
-            else
-                dst[outIdx] = T{};
-            dstI[outIdx] = 1.0;
-        } else {
-            dst[outIdx] = best;
-            dstI[outIdx] = keel::as<keel::f64>(firstValid + 1);
-        }
-    };
-    if (B == 1) {
-        for (keel::usize o = 0; o < O; ++o) runSlice(o, o * sliceLen, 1);
+    if (B == 1u) {
+        const keel::usize thresh = (total >= 65536u && O >= 2u) ? 2u : (O + 1u);
+        numkit::detail::parallel_for(O, thresh,
+            [&](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    const keel::usize baseOff = o * sliceLen;
+                    keel::usize firstValid = keel::Limits<keel::usize>::kMax;
+                    T best{};
+                    if (rawSrc) {
+                        const T *col = rawSrc + baseOff;
+                        for (keel::usize k = 0u; k < sliceLen; ++k) {
+                            const T v = col[k];
+                            if (isElemNan(v)) continue;
+                            if (firstValid == keel::Limits<keel::usize>::kMax) {
+                                best = v; firstValid = k;
+                            } else if (cmp(v, best)) {
+                                best = v; firstValid = k;
+                            }
+                        }
+                    } else {
+                        for (keel::usize k = 0u; k < sliceLen; ++k) {
+                            const T v = readSrcAsT<T>(x, baseOff + k, false);
+                            if (isElemNan(v)) continue;
+                            if (firstValid == keel::Limits<keel::usize>::kMax) {
+                                best = v; firstValid = k;
+                            } else if (cmp(v, best)) {
+                                best = v; firstValid = k;
+                            }
+                        }
+                    }
+                    if (firstValid == keel::Limits<keel::usize>::kMax) {
+                        if constexpr (keel::IsFloatingPoint<T>)
+                            dst[o] = keel::Limits<T>::quiet_nan();
+                        else
+                            dst[o] = T{};
+                        dstI[o] = 1.0;
+                    } else {
+                        dst[o] = best;
+                        dstI[o] = keel::as<keel::f64>(firstValid + 1u);
+                    }
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return;
     }
-    for (keel::usize o = 0; o < O; ++o)
-        for (keel::usize b = 0; b < B; ++b)
-            runSlice(o * B + b, o * sliceLen * B + b, B);
+
+    constexpr keel::usize kStrip = 64u;
+    const keel::usize nStrips = (B + kStrip - 1u) / kStrip;
+    const keel::usize nTasks  = O * nStrips;
+    const keel::usize thresh  = (total >= 65536u && nTasks >= 2u) ? 2u : (nTasks + 1u);
+    numkit::detail::parallel_for(nTasks, thresh,
+        [&](keel::usize t0, keel::usize t1) {
+            T bestBuf[kStrip];
+            keel::usize fvBuf[kStrip];
+            for (keel::usize t = t0; t < t1; ++t) {
+                const keel::usize o   = t / nStrips;
+                const keel::usize s   = t % nStrips;
+                const keel::usize b0  = s * kStrip;
+                const keel::usize len = keel::min(kStrip, B - b0);
+                const keel::usize oBase = o * sliceLen * B + b0;
+                for (keel::usize i = 0u; i < len; ++i) {
+                    bestBuf[i] = T{};
+                    fvBuf[i]   = keel::Limits<keel::usize>::kMax;
+                }
+                if (rawSrc) {
+                    for (keel::usize k = 0u; k < sliceLen; ++k) {
+                        const T *rk = rawSrc + oBase + k * B;
+                        for (keel::usize i = 0u; i < len; ++i) {
+                            const T v = rk[i];
+                            if (isElemNan(v)) continue;
+                            if (fvBuf[i] == keel::Limits<keel::usize>::kMax) {
+                                bestBuf[i] = v; fvBuf[i] = k;
+                            } else if (cmp(v, bestBuf[i])) {
+                                bestBuf[i] = v; fvBuf[i] = k;
+                            }
+                        }
+                    }
+                } else {
+                    for (keel::usize k = 0u; k < sliceLen; ++k) {
+                        const keel::usize kOff = oBase + k * B;
+                        for (keel::usize i = 0u; i < len; ++i) {
+                            const T v = readSrcAsT<T>(x, kOff + i, false);
+                            if (isElemNan(v)) continue;
+                            if (fvBuf[i] == keel::Limits<keel::usize>::kMax) {
+                                bestBuf[i] = v; fvBuf[i] = k;
+                            } else if (cmp(v, bestBuf[i])) {
+                                bestBuf[i] = v; fvBuf[i] = k;
+                            }
+                        }
+                    }
+                }
+                const keel::usize outBase = o * B + b0;
+                for (keel::usize i = 0u; i < len; ++i) {
+                    if (fvBuf[i] == keel::Limits<keel::usize>::kMax) {
+                        if constexpr (keel::IsFloatingPoint<T>)
+                            dst[outBase + i] = keel::Limits<T>::quiet_nan();
+                        else
+                            dst[outBase + i] = T{};
+                        dstI[outBase + i] = 1.0;
+                    } else {
+                        dst[outBase + i]  = bestBuf[i];
+                        dstI[outBase + i] = keel::as<keel::f64>(fvBuf[i] + 1u);
+                    }
+                }
+            }
+        },
+        numkit::detail::kElementwiseMaxWorkers);
 }
 
 template <typename T, typename Cmp>

@@ -16,6 +16,8 @@
 #include <numkit/signal/convolution/convolution.hpp>
 
 #include <numkit/ops/conv.hpp>
+#include <numkit/ops/helpers.hpp>
+#include <numkit/ops/parallel_for.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <keel/tuple.h>
@@ -61,12 +63,19 @@ inline bool conv_use_fft(keel::usize na, keel::usize nb)
 // front so the real fast-path's doubleData() accessors are valid.
 static Value convPromoteToDouble(const Value &v, keel::Allocator *mr)
 {
-    const auto &d = v.dims();
-    Value r = d.is3D() ? Value::matrix3d(d.rows(), d.cols(), d.pages(), ValueType::DOUBLE, mr)
-                       : Value::matrix(d.rows(), d.cols(), ValueType::DOUBLE, mr);
+    Value r             = ops::createLikeUninit(v, ValueType::DOUBLE, mr);
     const keel::usize n = v.numel();
-    keel::f64 *dst = r.doubleDataMut();
-    for (keel::usize i = 0; i < n; ++i) dst[i] = v.elemAsDouble(i);
+    keel::f64 *dst      = r.doubleDataMut();
+    if (v.type() == ValueType::SINGLE) {
+        const keel::f32 *src = v.singleData();
+        numkit::detail::parallel_for(n, 65536u,
+            [=](keel::usize beg, keel::usize end) {
+                for (keel::usize i = beg; i < end; ++i)
+                    dst[i] = keel::as<keel::f64>(src[i]);
+            }, numkit::detail::kElementwiseMaxWorkers);
+    } else {
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = v.elemAsDouble(i);
+    }
     return r;
 }
 
@@ -479,8 +488,10 @@ Value convn(const Value &A, const Value &B, keel::StringRef shape, keel::Allocat
     detail::validateShapeOption(shape, "convn");
     const bool wantSingle = (A.type() == ValueType::SINGLE ||
                              B.type() == ValueType::SINGLE);
-    Value aHold = convPromoteIfNeeded(A, mr);
-    Value bHold = convPromoteIfNeeded(B, mr);
+    const bool pureSingle3D = (A.type() == ValueType::SINGLE && B.type() == ValueType::SINGLE
+                               && keel::max(A.dims().ndim(), B.dims().ndim()) == 3);
+    Value aHold = pureSingle3D ? Value{} : convPromoteIfNeeded(A, mr);
+    Value bHold = pureSingle3D ? Value{} : convPromoteIfNeeded(B, mr);
     const Value &a = aHold.isEmpty() ? A : aHold;
     const Value &b = bHold.isEmpty() ? B : bHold;
     if (a.isComplex() || b.isComplex()) {
@@ -513,164 +524,238 @@ Value convn(const Value &A, const Value &B, keel::StringRef shape, keel::Allocat
     }
     if (nd > 3) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
-        const keel::usize ndu = keel::as<keel::usize>(nd);
+        const keel::usize ndu   = keel::as<keel::usize>(nd);
         keel::Array<keel::usize> sa(ndu, keel::as<keel::usize>(1), scratch.allocator());
         keel::Array<keel::usize> sb(ndu, keel::as<keel::usize>(1), scratch.allocator());
-        keel::Array<keel::usize> sfull(ndu, keel::as<keel::usize>(1), scratch.allocator());
-        for (keel::i32 d = 0; d < nd; ++d) {
-            if (d < da) sa[keel::as<keel::usize>(d)] = a.dims().dim(d);
-            if (d < db) sb[keel::as<keel::usize>(d)] = b.dims().dim(d);
-            if (sa[keel::as<keel::usize>(d)] == 0 || sb[keel::as<keel::usize>(d)] == 0)
-                return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
-            sfull[keel::as<keel::usize>(d)] = sa[keel::as<keel::usize>(d)] + sb[keel::as<keel::usize>(d)] - 1;
-        }
-        keel::Array<keel::usize> strideFull(ndu, keel::as<keel::usize>(1), scratch.allocator());
-        for (keel::i32 d = 1; d < nd; ++d)
-            strideFull[keel::as<keel::usize>(d)] =
-                strideFull[keel::as<keel::usize>(d - 1)] * sfull[keel::as<keel::usize>(d - 1)];
-
-        Value fullV = Value::matrixND(sfull.data(), nd, ValueType::DOUBLE, mr);
-        keel::f64 *out = fullV.doubleDataMut();
-        const keel::f64 *Ad = a.doubleData();
-        const keel::f64 *Bd = b.doubleData();
-        const keel::usize na = a.numel(), nb = b.numel();
-
-        keel::Array<keel::usize> cb(ndu, keel::as<keel::usize>(0), scratch.allocator());
-        for (keel::usize ib = 0; ib < nb; ++ib) {
-            keel::usize tmpB = ib;
-            keel::usize baseOffB = 0;
-            for (keel::i32 d = 0; d < nd; ++d) {
-                const keel::usize c = tmpB % sb[keel::as<keel::usize>(d)];
-                tmpB /= sb[keel::as<keel::usize>(d)];
-                cb[keel::as<keel::usize>(d)] = c;
-                baseOffB += c * strideFull[keel::as<keel::usize>(d)];
-            }
-            const keel::f64 bv = Bd[ib];
-            if (bv == 0.0) continue;
-            for (keel::usize ia = 0; ia < na; ++ia) {
-                keel::usize tmpA = ia;
-                keel::usize outIdx = baseOffB;
-                for (keel::i32 d = 0; d < nd; ++d) {
-                    const keel::usize c = tmpA % sa[keel::as<keel::usize>(d)];
-                    tmpA /= sa[keel::as<keel::usize>(d)];
-                    outIdx += c * strideFull[keel::as<keel::usize>(d)];
-                }
-                out[outIdx] += Ad[ia] * bv;
-            }
-        }
-
-        if (shape == "full") return detail::narrowDoubleToSingleIf(fullV, wantSingle, mr);
-
         keel::Array<keel::usize> sout(ndu, keel::as<keel::usize>(1), scratch.allocator());
         keel::Array<keel::usize> off(ndu, keel::as<keel::usize>(0), scratch.allocator());
-        if (shape == "same") {
-            for (keel::i32 d = 0; d < nd; ++d) {
-                sout[keel::as<keel::usize>(d)] = sa[keel::as<keel::usize>(d)];
-                off[keel::as<keel::usize>(d)] = sb[keel::as<keel::usize>(d)] / 2;
+        for (keel::i32 d = 0; d < nd; ++d) {
+            const keel::usize du = keel::as<keel::usize>(d);
+            if (d < da) sa[du] = a.dims().dim(d);
+            if (d < db) sb[du] = b.dims().dim(d);
+            if (sa[du] == 0u || sb[du] == 0u)
+                return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
+        }
+        if (shape == "full") {
+            for (keel::usize d = 0u; d < ndu; ++d) {
+                sout[d] = sa[d] + sb[d] - 1u;
+                off[d]  = 0u;
+            }
+        } else if (shape == "same") {
+            for (keel::usize d = 0u; d < ndu; ++d) {
+                sout[d] = sa[d];
+                off[d]  = sb[d] / 2u;
             }
         } else if (shape == "valid") {
-            for (keel::i32 d = 0; d < nd; ++d) {
-                if (sa[keel::as<keel::usize>(d)] < sb[keel::as<keel::usize>(d)])
+            for (keel::usize d = 0u; d < ndu; ++d) {
+                if (sa[d] < sb[d])
                     return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
-                sout[keel::as<keel::usize>(d)] = sa[keel::as<keel::usize>(d)] - sb[keel::as<keel::usize>(d)] + 1;
-                off[keel::as<keel::usize>(d)] = sb[keel::as<keel::usize>(d)] - 1;
+                sout[d] = sa[d] - sb[d] + 1u;
+                off[d]  = sb[d] - 1u;
             }
         } else {
             throw Error("convn: shape must be 'full', 'same', or 'valid'",
                          0, 0, "convn", "", "numkit:convn:badShape");
         }
 
-        Value cropV = Value::matrixND(sout.data(), nd, ValueType::DOUBLE, mr);
-        keel::f64 *cd = cropV.doubleDataMut();
-        const keel::usize ncrop = cropV.numel();
-        for (keel::usize ic = 0; ic < ncrop; ++ic) {
-            keel::usize tmp = ic;
-            keel::usize fullIdx = 0;
-            for (keel::i32 d = 0; d < nd; ++d) {
-                const keel::usize c = tmp % sout[keel::as<keel::usize>(d)];
-                tmp /= sout[keel::as<keel::usize>(d)];
-                fullIdx += (c + off[keel::as<keel::usize>(d)]) * strideFull[keel::as<keel::usize>(d)];
+        keel::Array<keel::usize> strideA(ndu, keel::as<keel::usize>(1), scratch.allocator());
+        for (keel::usize d = 1u; d < ndu; ++d)
+            strideA[d] = strideA[d - 1u] * sa[d - 1u];
+
+        const keel::f64 *Ad  = a.doubleData();
+        const keel::f64 *Bd  = b.doubleData();
+        const keel::usize nb = b.numel();
+
+        struct KernelTap {
+            keel::usize bi;
+            keel::f64 bv;
+            keel::usize coordOffset;
+        };
+        keel::Array<KernelTap> taps(scratch.allocator());
+        taps.reserve(nb);
+        keel::Array<keel::usize> tapCoords(nb * (ndu - 1u), keel::as<keel::usize>(0), scratch.allocator());
+        keel::usize tapIdx = 0u;
+        for (keel::usize ib = 0u; ib < nb; ++ib) {
+            const keel::f64 bv = Bd[ib];
+            if (bv == 0.0) continue;
+            keel::usize tmpB     = ib;
+            const keel::usize bi = tmpB % sb[0];
+            tmpB /= sb[0];
+            const keel::usize cBase = tapIdx * (ndu - 1u);
+            for (keel::usize d = 1u; d < ndu; ++d) {
+                tapCoords[cBase + (d - 1u)] = tmpB % sb[d];
+                tmpB /= sb[d];
             }
-            cd[ic] = out[fullIdx];
+            taps.push_back(KernelTap{bi, bv, cBase});
+            ++tapIdx;
         }
-        return detail::narrowDoubleToSingleIf(cropV, wantSingle, mr);
+
+        Value outV               = Value::matrixNDUninit(sout.data(), nd, ValueType::DOUBLE, mr);
+        keel::f64 *out           = outV.doubleDataMut();
+        const keel::usize dstR   = sout[0];
+        const keel::usize M0     = sa[0];
+        const keel::usize offR   = off[0];
+        const keel::usize nCols  = outV.numel() / dstR;
+        const keel::usize nTaps  = taps.size();
+        const KernelTap *tapPtr  = taps.data();
+        const keel::usize *tcPtr = tapCoords.data();
+        const keel::usize *saPtr = sa.data();
+        const keel::usize *soPtr = sout.data();
+        const keel::usize *ofPtr = off.data();
+        const keel::usize *stAPtr = strideA.data();
+
+        const keel::usize approxWork = outV.numel() * keel::max<keel::usize>(1u, nTaps);
+        const keel::usize parThresh  = (approxWork >= 65536u && nCols >= 2u) ? 1u : (nCols + 1u);
+
+        numkit::detail::parallel_for(nCols, parThresh,
+            [=](keel::usize colBeg, keel::usize colEnd) {
+                keel::usize fullOuter[Dims::kMaxRank];
+                for (keel::usize col = colBeg; col < colEnd; ++col) {
+                    keel::f64 *dstCol = out + col * dstR;
+                    keel::fill_n(dstCol, dstR, 0.0);
+                    keel::usize tmp = col;
+                    for (keel::usize d = 1u; d < ndu; ++d) {
+                        const keel::usize oc = tmp % soPtr[d];
+                        tmp /= soPtr[d];
+                        fullOuter[d] = oc + ofPtr[d];
+                    }
+                    for (keel::usize t = 0u; t < nTaps; ++t) {
+                        const KernelTap &tap = tapPtr[t];
+                        const keel::usize *bc = tcPtr + tap.coordOffset;
+                        bool inBounds        = true;
+                        keel::usize aBase    = 0u;
+                        for (keel::usize d = 1u; d < ndu; ++d) {
+                            const keel::usize fd = fullOuter[d];
+                            const keel::usize bd = bc[d - 1u];
+                            if (fd < bd || fd - bd >= saPtr[d]) {
+                                inBounds = false;
+                                break;
+                            }
+                            aBase += (fd - bd) * stAPtr[d];
+                        }
+                        if (!inBounds) continue;
+                        const keel::usize bi    = tap.bi;
+                        const keel::usize orMin = (bi > offR) ? (bi - offR) : 0u;
+                        const keel::usize orMax = (M0 + bi > offR) ? keel::min(dstR, M0 + bi - offR) : 0u;
+                        if (orMin >= orMax) continue;
+                        const keel::usize lenR    = orMax - orMin;
+                        const keel::usize arStart = orMin + offR - bi;
+                        const keel::f64 *srcCol   = Ad + aBase + arStart;
+                        keel::f64 *dstSlice       = dstCol + orMin;
+                        const keel::f64 bv        = tap.bv;
+                        for (keel::usize k = 0u; k < lenR; ++k)
+                            dstSlice[k] += srcCol[k] * bv;
+                    }
+                }
+            });
+
+        return detail::narrowDoubleToSingleIf(outV, wantSingle, mr);
     }
-    // 3-D: direct nested-loop convolution.
-    const keel::usize M = a.dims().rows(), N = a.dims().cols();
-    const keel::usize Mp = (a.dims().ndim() == 3) ? a.dims().pages() : 1;
-    const keel::usize P = b.dims().rows(), Q = b.dims().cols();
-    const keel::usize Pp = (b.dims().ndim() == 3) ? b.dims().pages() : 1;
-    const keel::usize outR = M + P - 1, outC = N + Q - 1, outP = Mp + Pp - 1;
-    if (M == 0 || N == 0 || P == 0 || Q == 0 || Mp == 0 || Pp == 0) {
+
+    // 3-D: direct output-centric parallel column convolution (zero intermediate 'full' buffer).
+    const keel::usize M  = a.dims().rows(), N = a.dims().cols();
+    const keel::usize Mp = (a.dims().ndim() == 3) ? a.dims().pages() : 1u;
+    const keel::usize P  = b.dims().rows(), Q = b.dims().cols();
+    const keel::usize Pp = (b.dims().ndim() == 3) ? b.dims().pages() : 1u;
+    if (M == 0u || N == 0u || P == 0u || Q == 0u || Mp == 0u || Pp == 0u) {
         return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
     }
 
-    auto outV = Value::matrix3d(outR, outC, outP, ValueType::DOUBLE, mr);
-    keel::f64 *out = outV.doubleDataMut();
-    const keel::usize pageStrideOut = outR * outC;
-    const keel::usize pageStrideA   = M * N;
-    const keel::usize pageStrideB   = P * Q;
-    const keel::f64 *Ad = a.doubleData();
-    const keel::f64 *Bd = b.doubleData();
-    keel::fill_n(out, outR * outC * outP, 0.0);
+    keel::usize dstR = 0u, dstC = 0u, dstP = 0u;
+    keel::usize offR = 0u, offC = 0u, offP = 0u;
+    if (shape == "full") {
+        dstR = M + P - 1u;
+        dstC = N + Q - 1u;
+        dstP = Mp + Pp - 1u;
+    } else if (shape == "same") {
+        dstR = M;
+        dstC = N;
+        dstP = Mp;
+        offR = P / 2u;
+        offC = Q / 2u;
+        offP = Pp / 2u;
+    } else if (shape == "valid") {
+        if (M < P || N < Q || Mp < Pp)
+            return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
+        dstR = M - P + 1u;
+        dstC = N - Q + 1u;
+        dstP = Mp - Pp + 1u;
+        offR = P - 1u;
+        offC = Q - 1u;
+        offP = Pp - 1u;
+    } else {
+        throw Error("convn: shape must be 'full', 'same', or 'valid'",
+                     0, 0, "convn", "", "numkit:convn:badShape");
+    }
 
-    for (keel::usize bp = 0; bp < Pp; ++bp) {
-        for (keel::usize ap = 0; ap < Mp; ++ap) {
-            const keel::usize op = ap + bp;
-            for (keel::usize bj = 0; bj < Q; ++bj) {
-                for (keel::usize bi = 0; bi < P; ++bi) {
-                    const keel::f64 bv = Bd[bp * pageStrideB + bj * P + bi];
-                    if (bv == 0.0) continue;
-                    for (keel::usize ac = 0; ac < N; ++ac) {
-                        for (keel::usize ar = 0; ar < M; ++ar) {
-                            const keel::f64 av = Ad[ap * pageStrideA + ac * M + ar];
-                            out[op * pageStrideOut
-                                + (ac + bj) * outR
-                                + (ar + bi)] += av * bv;
+    auto runConv3DTyped = [&]<typename Elem>(ValueType vt) -> Value {
+        Value outV                      = Value::matrix3dUninit(dstR, dstC, dstP, vt, mr);
+        Elem *out                       = static_cast<Elem *>(outV.rawDataMut());
+        const keel::usize pageStrideOut = dstR * dstC;
+        const keel::usize pageStrideA   = M * N;
+        const keel::usize pageStrideB   = P * Q;
+        const Elem *Ad                  = static_cast<const Elem *>(a.rawData());
+        const Elem *Bd                  = static_cast<const Elem *>(b.rawData());
+        const keel::usize approxWork    = dstR * dstC * dstP * P * Q * Pp;
+
+        auto computePageCols = [=](keel::usize op, keel::usize colBeg, keel::usize colEnd) {
+            Elem * __restrict dstPage = out + op * pageStrideOut;
+            const keel::usize fp      = op + offP;
+            const keel::usize bpMin   = (fp >= Mp) ? (fp - Mp + 1u) : 0u;
+            const keel::usize bpMax   = keel::min(fp + 1u, Pp);
+            for (keel::usize oc = colBeg; oc < colEnd; ++oc) {
+                Elem * __restrict dstCol = dstPage + oc * dstR;
+                keel::fill_n(dstCol, dstR, Elem{0});
+                const keel::usize fc    = oc + offC;
+                const keel::usize bjMin = (fc >= N) ? (fc - N + 1u) : 0u;
+                const keel::usize bjMax = keel::min(fc + 1u, Q);
+                for (keel::usize bp = bpMin; bp < bpMax; ++bp) {
+                    const Elem * __restrict aPage = Ad + (fp - bp) * pageStrideA;
+                    const Elem * __restrict bPage = Bd + bp * pageStrideB;
+                    for (keel::usize bj = bjMin; bj < bjMax; ++bj) {
+                        const Elem * __restrict aCol = aPage + (fc - bj) * M;
+                        const Elem * __restrict bCol = bPage + bj * P;
+                        for (keel::usize bi = 0u; bi < P; ++bi) {
+                            const Elem bv = bCol[bi];
+                            if (bv == Elem{0}) continue;
+                            const keel::usize orMin = (bi > offR) ? (bi - offR) : 0u;
+                            const keel::usize orMax = (M + bi > offR)
+                                ? keel::min(dstR, M + bi - offR)
+                                : 0u;
+                            if (orMin >= orMax) continue;
+                            const keel::usize lenR         = orMax - orMin;
+                            const Elem * __restrict srcPtr = aCol + (orMin + offR - bi);
+                            Elem * __restrict dstPtr       = dstCol + orMin;
+                            for (keel::usize k = 0u; k < lenR; ++k)
+                                dstPtr[k] += srcPtr[k] * bv;
                         }
                     }
                 }
             }
-        }
-    }
+        };
 
-    if (shape == "full") return detail::narrowDoubleToSingleIf(outV, wantSingle, mr);
-    if (shape == "same") {
-        // Center-crop to A's shape. floor(P/2) offset matches MATLAB's
-        // conv2 / convn 'same' rule for both even and odd kernel sizes.
-        const keel::usize r0 = P  / 2;
-        const keel::usize c0 = Q  / 2;
-        const keel::usize p0 = Pp / 2;
-        auto crop = Value::matrix3d(M, N, Mp, ValueType::DOUBLE, mr);
-        keel::f64 *cd = crop.doubleDataMut();
-        for (keel::usize pp = 0; pp < Mp; ++pp)
-            for (keel::usize cc = 0; cc < N; ++cc)
-                for (keel::usize rr = 0; rr < M; ++rr)
-                    cd[pp * M * N + cc * M + rr] =
-                        out[(pp + p0) * pageStrideOut
-                            + (cc + c0) * outR
-                            + (rr + r0)];
-        return detail::narrowDoubleToSingleIf(crop, wantSingle, mr);
-    }
-    if (shape == "valid") {
-        const keel::usize outR2 = (M >= P)  ? M  - P  + 1 : 0;
-        const keel::usize outC2 = (N >= Q)  ? N  - Q  + 1 : 0;
-        const keel::usize outP2 = (Mp >= Pp)? Mp - Pp + 1 : 0;
-        if (outR2 == 0 || outC2 == 0 || outP2 == 0)
-            return Value::matrix(0, 0, wantSingle ? ValueType::SINGLE : ValueType::DOUBLE, mr);
-        auto crop = Value::matrix3d(outR2, outC2, outP2, ValueType::DOUBLE, mr);
-        keel::f64 *cd = crop.doubleDataMut();
-        for (keel::usize pp = 0; pp < outP2; ++pp)
-            for (keel::usize cc = 0; cc < outC2; ++cc)
-                for (keel::usize rr = 0; rr < outR2; ++rr)
-                    cd[pp * outR2 * outC2 + cc * outR2 + rr] =
-                        out[(pp + Pp - 1) * pageStrideOut
-                            + (cc + Q - 1) * outR
-                            + (rr + P - 1)];
-        return detail::narrowDoubleToSingleIf(crop, wantSingle, mr);
-    }
-    throw Error("convn: shape must be 'full', 'same', or 'valid'",
-                 0, 0, "convn", "", "numkit:convn:badShape");
+        if (approxWork >= 65536u && dstP >= 2u) {
+            numkit::detail::parallel_for(dstP, 1u,
+                [=](keel::usize pBeg, keel::usize pEnd) {
+                    for (keel::usize op = pBeg; op < pEnd; ++op)
+                        computePageCols(op, 0u, dstC);
+                });
+        } else if (approxWork >= 65536u && dstP == 1u && dstC >= 4u) {
+            numkit::detail::parallel_for(dstC, 2u,
+                [=](keel::usize cBeg, keel::usize cEnd) {
+                    computePageCols(0u, cBeg, cEnd);
+                });
+        } else {
+            for (keel::usize op = 0u; op < dstP; ++op)
+                computePageCols(op, 0u, dstC);
+        }
+        return outV;
+    };
+
+    if (pureSingle3D)
+        return runConv3DTyped.operator()<keel::f32>(ValueType::SINGLE);
+    return detail::narrowDoubleToSingleIf(
+        runConv3DTyped.operator()<keel::f64>(ValueType::DOUBLE), wantSingle, mr);
 }
 
 } // namespace numkit::signal

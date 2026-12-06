@@ -432,6 +432,40 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
         return v.elemAsDouble(i);
     };
 
+    if ((a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE)
+        || (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE)) {
+        Dims outD;
+        if (!broadcastDimsND(a.dims(), b.dims(), outD)) {
+            if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4)
+                throw Error("ND dimensions must broadcast for comparison: each axis must match or be 1",
+                             0, 0, "compare", "", "numkit:dimagree");
+            if (a.dims().is3D() || b.dims().is3D())
+                throw Error("3D dimensions must broadcast for comparison: each axis must match or be 1",
+                             0, 0, "compare", "", "numkit:dimagree");
+            throw Error(keel::format("Matrix dimensions must agree for comparison. a=[{}x{}], b=[{}x{}]",
+                                     a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
+                        0, 0, "compareString", "", "numkit:compare:dimMismatch");
+        }
+        auto r = ops::createForDimsUninit(outD, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        if (a.type() == ValueType::DOUBLE) {
+            runCoalescedBroadcast(a.doubleData(), a.dims(),
+                                  b.doubleData(), b.dims(),
+                                  dst, outD,
+                                  [c](keel::f64 x, keel::f64 y) -> keel::u8 {
+                                      return applyCmp(c, x, y) ? 1u : 0u;
+                                  });
+        } else {
+            runCoalescedBroadcast(a.singleData(), a.dims(),
+                                  b.singleData(), b.dims(),
+                                  dst, outD,
+                                  [c](keel::f32 x, keel::f32 y) -> keel::u8 {
+                                      return applyCmp(c, keel::as<keel::f64>(x), keel::as<keel::f64>(y)) ? 1u : 0u;
+                                  });
+        }
+        return r;
+    }
+
     if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4) {
         if (a.isScalar()) {
             auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
@@ -620,46 +654,60 @@ Value logicalBinary(const char *opName, Op op,
 }
 
 template <typename T>
-inline void runPageMatmul(const T *, const T *, T *,
-                          keel::usize, keel::usize, keel::usize);
-
-template <>
-inline void runPageMatmul<keel::f64>(const keel::f64 *a, const keel::f64 *b, keel::f64 *c,
-                                  keel::usize M, keel::usize N, keel::usize K)
+inline void runPageMatmulSerial(const T * __restrict a, const T * __restrict b, T * __restrict c,
+                                keel::usize M, keel::usize N, keel::usize K)
 {
-    ops::detail::matmulDoubleLoop(a, b, c, M, N, K);
-}
-
-template <>
-inline void runPageMatmul<keel::f32>(const keel::f32 *a, const keel::f32 *b, keel::f32 *c,
-                                 keel::usize M, keel::usize N, keel::usize K)
-{
-    for (keel::usize j = 0; j < N; ++j) {
-        keel::f32 *cj = c + j * M;
-        for (keel::usize i = 0; i < M; ++i) cj[i] = 0.0f;
-        for (keel::usize k = 0; k < K; ++k) {
-            const keel::f32 bkj = b[j * K + k];
-            const keel::f32 *ak = a + k * M;
-            for (keel::usize i = 0; i < M; ++i)
+    keel::usize j = 0u;
+    if constexpr (keel::IsSame<T, keel::f64> || keel::IsSame<T, keel::f32>) {
+        for (; j + 4u <= N; j += 4u) {
+            T * __restrict c0 = c + (j + 0u) * M;
+            T * __restrict c1 = c + (j + 1u) * M;
+            T * __restrict c2 = c + (j + 2u) * M;
+            T * __restrict c3 = c + (j + 3u) * M;
+            for (keel::usize i = 0u; i < M; ++i) {
+                c0[i] = T{0}; c1[i] = T{0}; c2[i] = T{0}; c3[i] = T{0};
+            }
+            for (keel::usize k = 0u; k < K; ++k) {
+                const T b0 = b[(j + 0u) * K + k];
+                const T b1 = b[(j + 1u) * K + k];
+                const T b2 = b[(j + 2u) * K + k];
+                const T b3 = b[(j + 3u) * K + k];
+                const T * __restrict ak = a + k * M;
+                for (keel::usize i = 0u; i < M; ++i) {
+                    const T aik = ak[i];
+                    c0[i] += aik * b0;
+                    c1[i] += aik * b1;
+                    c2[i] += aik * b2;
+                    c3[i] += aik * b3;
+                }
+            }
+        }
+    }
+    for (; j < N; ++j) {
+        T * __restrict cj = c + j * M;
+        for (keel::usize i = 0u; i < M; ++i) cj[i] = T{0};
+        for (keel::usize k = 0u; k < K; ++k) {
+            const T bkj = b[j * K + k];
+            const T * __restrict ak = a + k * M;
+            for (keel::usize i = 0u; i < M; ++i)
                 cj[i] += ak[i] * bkj;
         }
     }
 }
 
-template <>
-inline void runPageMatmul<keel::c64>(const keel::c64 *a, const keel::c64 *b, keel::c64 *c,
-                                   keel::usize M, keel::usize N, keel::usize K)
+template <typename T>
+inline void runPageMatmul(const T *a, const T *b, T *c,
+                          keel::usize M, keel::usize N, keel::usize K,
+                          bool serialWorker = false)
 {
-    for (keel::usize j = 0; j < N; ++j) {
-        keel::c64 *cj = c + j * M;
-        for (keel::usize i = 0; i < M; ++i) cj[i] = keel::c64(0.0, 0.0);
-        for (keel::usize k = 0; k < K; ++k) {
-            const keel::c64 bkj = b[j * K + k];
-            const keel::c64 *ak = a + k * M;
-            for (keel::usize i = 0; i < M; ++i)
-                cj[i] += ak[i] * bkj;
-        }
+    if constexpr (keel::IsSame<T, keel::f64>) {
+        if (serialWorker)
+            ops::detail::matmulDoubleLoopSerial(a, b, c, M, N, K);
+        else
+            ops::detail::matmulDoubleLoop(a, b, c, M, N, K);
+        return;
     }
+    runPageMatmulSerial<T>(a, b, c, M, N, K);
 }
 
 template <typename T> constexpr ValueType pagemtimesElemMType();
@@ -761,9 +809,11 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
     outDimArr[0] = M;
     outDimArr[1] = N;
     for (keel::i32 i = 0; i < outBatchNd; ++i) outDimArr[2 + i] = outBatch[i];
-    auto z = createForDims(Dims(outDimArr, outNd), pagemtimesElemMType<T>(), mr);
-    if (M == 0 || N == 0 || batchN == 0)
-        return z;
+    const Dims outDimsObj(outDimArr, outNd);
+    if (M == 0 || N == 0 || K == 0 || batchN == 0)
+        return createForDims(outDimsObj, pagemtimesElemMType<T>(), mr);
+
+    auto z = ops::createForDimsUninit(outDimsObj, pagemtimesElemMType<T>(), mr);
 
     T *zData = static_cast<T *>(z.rawDataMut());
     const keel::usize xPageStride = xRowDim * xColDim;
@@ -772,26 +822,19 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
 
     const bool xDirect = (x.type() == pagemtimesElemMType<T>()) && (tx == TranspOp::None);
     const bool yDirect = (y.type() == pagemtimesElemMType<T>()) && (ty == TranspOp::None);
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<T> scratchX(scratch.allocator()), scratchY(scratch.allocator());
-    if (!xDirect) scratchX.resize(xPageStride);
-    if (!yDirect) scratchY.resize(yPageStride);
-
-    auto getXPage = [&](keel::usize pageOff) -> const T * {
-        if (xDirect)
-            return static_cast<const T *>(x.rawData()) + pageOff * xPageStride;
-        materialisePage(scratchX.data(), x, pageOff, xRowDim, xColDim, tx);
-        return scratchX.data();
-    };
-    auto getYPage = [&](keel::usize pageOff) -> const T * {
-        if (yDirect)
-            return static_cast<const T *>(y.rawData()) + pageOff * yPageStride;
-        materialisePage(scratchY.data(), y, pageOff, yRowDim, yColDim, ty);
-        return scratchY.data();
-    };
 
     if (outBatchNd == 0) {
-        runPageMatmul<T>(getXPage(0), getYPage(0), zData, M, N, K);
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        keel::Array<T> scratchX(scratch.allocator()), scratchY(scratch.allocator());
+        const T *xp = xDirect ? static_cast<const T *>(x.rawData())
+                              : (scratchX.resize(xPageStride),
+                                 materialisePage(scratchX.data(), x, 0u, xRowDim, xColDim, tx),
+                                 scratchX.data());
+        const T *yp = yDirect ? static_cast<const T *>(y.rawData())
+                              : (scratchY.resize(yPageStride),
+                                 materialisePage(scratchY.data(), y, 0u, yRowDim, yColDim, ty),
+                                 scratchY.data());
+        runPageMatmul<T>(xp, yp, zData, M, N, K);
         return z;
     }
 
@@ -806,22 +849,49 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
         }
     }
 
-    keel::usize coords[kMaxNd] = {0};
-    Dims outBatchDims(outBatch, outBatchNd);
-    keel::usize pageIdx = 0;
-    do {
-        keel::usize xOff = 0, yOff = 0;
-        for (keel::i32 i = 0; i < outBatchNd; ++i) {
-            const keel::usize xc = (xBatch[i] == 1) ? 0 : coords[i];
-            const keel::usize yc = (yBatch[i] == 1) ? 0 : coords[i];
-            xOff += xc * xBatchStride[i];
-            yOff += yc * yBatchStride[i];
+    const keel::usize perPageWork = M * N * K;
+    const bool innerAlreadyParallel = keel::IsSame<T, keel::f64> && N >= 32u && perPageWork >= 131072u;
+    const bool useParallelPages = (batchN >= 2u)
+        && (batchN * perPageWork >= 16384u)
+        && (batchN >= 8u || !innerAlreadyParallel);
+
+    auto execPageRange = [&](keel::usize pStart, keel::usize pEnd, keel::Allocator *sAlloc) {
+        keel::Array<T> scratchX(sAlloc), scratchY(sAlloc);
+        if (!xDirect) scratchX.resize(xPageStride);
+        if (!yDirect) scratchY.resize(yPageStride);
+        const T *xBase = xDirect ? static_cast<const T *>(x.rawData()) : nullptr;
+        const T *yBase = yDirect ? static_cast<const T *>(y.rawData()) : nullptr;
+
+        for (keel::usize pageIdx = pStart; pageIdx < pEnd; ++pageIdx) {
+            keel::usize tmp  = pageIdx;
+            keel::usize xOff = 0u, yOff = 0u;
+            for (keel::i32 i = 0; i < outBatchNd; ++i) {
+                const keel::usize ob = outBatch[i];
+                const keel::usize c  = tmp % ob;
+                tmp /= ob;
+                if (xBatch[i] != 1u) xOff += c * xBatchStride[i];
+                if (yBatch[i] != 1u) yOff += c * yBatchStride[i];
+            }
+            const T *xp = xDirect ? (xBase + xOff * xPageStride)
+                                  : (materialisePage(scratchX.data(), x, xOff, xRowDim, xColDim, tx),
+                                     scratchX.data());
+            const T *yp = yDirect ? (yBase + yOff * yPageStride)
+                                  : (materialisePage(scratchY.data(), y, yOff, yRowDim, yColDim, ty),
+                                     scratchY.data());
+            runPageMatmul<T>(xp, yp, zData + pageIdx * zPageStride, M, N, K, useParallelPages);
         }
-        runPageMatmul<T>(getXPage(xOff), getYPage(yOff),
-                         zData + pageIdx * zPageStride,
-                         M, N, K);
-        ++pageIdx;
-    } while (incrementCoords(coords, outBatchDims));
+    };
+
+    if (useParallelPages) {
+        numkit::detail::parallel_for(batchN, 1u,
+            [&](keel::usize pStart, keel::usize pEnd) {
+                keel::ArenaTemp wScratch = keel::get_scratch();
+                execPageRange(pStart, pEnd, wScratch.allocator());
+            });
+    } else {
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        execPageRange(0u, batchN, scratch.allocator());
+    }
 
     return z;
 }
