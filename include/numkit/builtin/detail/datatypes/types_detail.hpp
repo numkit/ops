@@ -18,13 +18,7 @@
 
 
 #include <numkit/builtin/detail/datatypes/casts.hpp>
-
-// isnan/isinf/isfinite backend lives in arithmetic → numkit::builtin::detail (C4).
-namespace numkit::builtin::detail {
-void doubleIsNaNLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-void doubleIsInfLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-void doubleIsFiniteLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-} // namespace numkit::builtin::detail
+#include <numkit/builtin/detail/datafun/isfinite.hpp>
 
 namespace numkit::builtin {
 

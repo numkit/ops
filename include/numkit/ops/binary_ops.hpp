@@ -56,16 +56,6 @@ bool broadcastComplexLoop(ComplexBinOp op,
                           const void *b, ComplexOperandTag tb, keel::usize br, keel::usize bc,
                           keel::c64 *out, keel::usize outR, keel::usize outC);
 
-// Shared scalar bodies for the small-N gate ↔ portable fallback. The *Loop
-// entry points above forward here (portable) or call it from their small-N gate
-// (Highway), so the gate and the fallback are one definition and the loop lives
-// in a lambda-free TU (binary_scalar.cpp) that auto-vectorizes regardless of the
-// dispatcher's parallel_for capture. See bugs/ops/cheap-elementwise-simd-small-n.
-void plusScalar   (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
-void minusScalar  (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
-void timesScalar  (const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
-void rdivideScalar(const keel::f64 *a, const keel::f64 *b, keel::f64 *out, keel::usize n);
-
 // Matrix multiply over column-major real doubles.
 //  A: M×K at memory layout a[k*M + i]
 //  B: K×N at memory layout b[j*K + k]

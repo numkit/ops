@@ -379,87 +379,6 @@ inline Value applyExplicitTransposeIfNeeded(const Value &v, keel::u8 tr, keel::A
     return v;
 }
 
-template <typename T> inline T zeroGemmScalar() noexcept { return T(0); }
-template <> inline keel::c64 zeroGemmScalar<keel::c64>() noexcept { return keel::c64(0.0, 0.0); }
-template <typename T> inline bool isZeroGemmScalar(T v) noexcept { return v == T(0); }
-template <> inline bool isZeroGemmScalar<keel::c64>(keel::c64 v) noexcept
-{
-    return v.real() == 0.0 && v.imag() == 0.0;
-}
-template <typename T> inline bool isOneGemmScalar(T v) noexcept { return v == T(1); }
-template <> inline bool isOneGemmScalar<keel::c64>(keel::c64 v) noexcept
-{
-    return v.real() == 1.0 && v.imag() == 0.0;
-}
-
-// keel::linalg::blas::gemm runs single-threaded whenever M <= 64 && N <= 64.
-// For tall-skinny inner-product / Gramian / beamforming products (small M, N and large K),
-// split K across worker threads: each worker computes an L1-resident [M x N] partial tile
-// via serial ops::gemm, followed by a deterministic sum into C.
-template <typename T>
-inline void gemmWithKSplit(ops::MatrixTranspose trA, ops::MatrixTranspose trB,
-                           keel::usize M, keel::usize N, keel::usize K,
-                           T alpha, const T *A, keel::usize lda,
-                           const T *B, keel::usize ldb,
-                           T beta, T *C, keel::usize ldc,
-                           keel::Allocator *conflictAlloc)
-{
-    if (M <= 64u && N <= 64u && K >= 1024u && M * N * K >= 1048576u) {
-        const keel::usize targetChunks = keel::min<keel::usize>(16u, (K + 511u) / 512u);
-        if (targetChunks >= 2u) {
-            const keel::usize mn    = M * N;
-            const keel::usize kStep = (K + targetChunks - 1u) / targetChunks;
-            const keel::usize nChk  = (K + kStep - 1u) / kStep;
-            keel::ArenaTemp kScratch = keel::get_scratch(conflictAlloc);
-            keel::Array<T> partials(nChk * mn, zeroGemmScalar<T>(), kScratch.allocator());
-            T *partPtr = partials.data();
-
-            numkit::detail::parallel_for(
-                nChk, 1u,
-                [=](keel::usize c0, keel::usize c1) {
-                    for (keel::usize c = c0; c < c1; ++c) {
-                        const keel::usize kBeg = c * kStep;
-                        const keel::usize kLen = keel::min(kStep, K - kBeg);
-                        const T *subA = (trA == ops::MatrixTranspose::NoTrans)
-                                            ? (A + kBeg * lda)
-                                            : (A + kBeg);
-                        const T *subB = (trB == ops::MatrixTranspose::NoTrans)
-                                            ? (B + kBeg)
-                                            : (B + kBeg * ldb);
-                        ops::gemm<T>(trA, trB, M, N, kLen,
-                                     alpha, subA, lda,
-                                     subB, ldb,
-                                     zeroGemmScalar<T>(), partPtr + c * mn, M);
-                    }
-                });
-
-            const bool betaZero = isZeroGemmScalar(beta);
-            const bool betaOne  = isOneGemmScalar(beta);
-            for (keel::usize j = 0u; j < N; ++j) {
-                T *cCol        = C + j * ldc;
-                const T *p0Col = partPtr + j * M;
-                if (betaZero) {
-                    for (keel::usize i = 0u; i < M; ++i) cCol[i] = p0Col[i];
-                } else if (betaOne) {
-                    for (keel::usize i = 0u; i < M; ++i) cCol[i] += p0Col[i];
-                } else {
-                    for (keel::usize i = 0u; i < M; ++i) cCol[i] = beta * cCol[i] + p0Col[i];
-                }
-            }
-            for (keel::usize c = 1u; c < nChk; ++c) {
-                const T *pcBase = partPtr + c * mn;
-                for (keel::usize j = 0u; j < N; ++j) {
-                    T *cCol        = C + j * ldc;
-                    const T *pcCol = pcBase + j * M;
-                    for (keel::usize i = 0u; i < M; ++i) cCol[i] += pcCol[i];
-                }
-            }
-            return;
-        }
-    }
-    ops::gemm<T>(trA, trB, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-}
-
 } // namespace
 
 Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8 transB,
@@ -548,12 +467,11 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
         const keel::c64 *bp = getCxPtr(b, scratchB);
         auto r = Value::complexMatrixUninit(M, N, p);
         if (outSingle) r.setSingleComplex(true);
-        gemmWithKSplit<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
-                                  M, N, K,
-                                  keel::c64(1.0, 0.0), ap, aR,
-                                  bp, bR,
-                                  keel::c64(0.0, 0.0), r.complexDataMut(), M,
-                                  scratch.allocator());
+        ops::gemm<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
+                             M, N, K,
+                             keel::c64(1.0, 0.0), ap, aR,
+                             bp, bR,
+                             keel::c64(0.0, 0.0), r.complexDataMut(), M);
         if (keel::vmath::all_imag_zero(r.complexData(), M * N))
             return narrowComplex(keel::move(r), p);
         return r;
@@ -567,11 +485,11 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
         auto r = Value::matrixUninit(M, N, ValueType::SINGLE, p);
         keel::f32 *rd = r.singleDataMut();
         if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-            gemmWithKSplit<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                      M, N, K,
-                                      1.0f, a.singleData(), aR,
-                                      b.singleData(), bR,
-                                      0.0f, rd, M, p);
+            ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
+                                 M, N, K,
+                                 1.0f, a.singleData(), aR,
+                                 b.singleData(), bR,
+                                 0.0f, rd, M);
             return r;
         }
         keel::ArenaTemp scratch = keel::get_scratch(p);
@@ -596,11 +514,11 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
             for (keel::usize i = 0; i < nb; ++i) bfScratch[i] = keel::as<keel::f32>(bd[i]);
             bfPtr = bfScratch.data();
         }
-        gemmWithKSplit<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                  M, N, K,
-                                  1.0f, afPtr, aR,
-                                  bfPtr, bR,
-                                  0.0f, rd, M, scratch.allocator());
+        ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
+                             M, N, K,
+                             1.0f, afPtr, aR,
+                             bfPtr, bR,
+                             0.0f, rd, M);
         return r;
     }
 
@@ -608,16 +526,11 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
         if (M == 0u || N == 0u || K == 0u)
             return Value::matrix(M, N, ValueType::DOUBLE, p);
         auto r = Value::matrixUninit(M, N, ValueType::DOUBLE, p);
-        if (transA == 0u && transB == 0u
-            && !(M <= 64u && N <= 64u && K >= 1024u && M * N * K >= 1048576u)) {
-            ops::detail::matmulDoubleLoop(a.doubleData(), b.doubleData(), r.doubleDataMut(), M, N, K);
-        } else {
-            gemmWithKSplit<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                      M, N, K,
-                                      1.0, a.doubleData(), aR,
-                                      b.doubleData(), bR,
-                                      0.0, r.doubleDataMut(), M, p);
-        }
+        ops::gemm<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
+                             M, N, K,
+                             1.0, a.doubleData(), aR,
+                             b.doubleData(), bR,
+                             0.0, r.doubleDataMut(), M);
         return r;
     }
     throw Error("Unsupported types for *", 0, 0, "mtimes", "", "numkit:mtimes:unsupportedTypes");
@@ -646,28 +559,28 @@ Value mtimesAccumulate(Value &acc, bool isAdd,
             const keel::usize K = Ka;
             if (acc.type() == ValueType::DOUBLE
                 && a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-                gemmWithKSplit<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                          M, N, K,
-                                          isAdd ? 1.0 : -1.0, a.doubleData(), aR,
-                                          b.doubleData(), bR,
-                                          1.0, acc.doubleDataMut(), M, p);
+                ops::gemm<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
+                                     M, N, K,
+                                     isAdd ? 1.0 : -1.0, a.doubleData(), aR,
+                                     b.doubleData(), bR,
+                                     1.0, acc.doubleDataMut(), M);
                 return keel::move(acc);
             }
             if (acc.type() == ValueType::SINGLE
                 && a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-                gemmWithKSplit<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                          M, N, K,
-                                          isAdd ? 1.0f : -1.0f, a.singleData(), aR,
-                                          b.singleData(), bR,
-                                          1.0f, acc.singleDataMut(), M, p);
+                ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
+                                     M, N, K,
+                                     isAdd ? 1.0f : -1.0f, a.singleData(), aR,
+                                     b.singleData(), bR,
+                                     1.0f, acc.singleDataMut(), M);
                 return keel::move(acc);
             }
             if (acc.isComplex() && a.isComplex() && b.isComplex()) {
-                gemmWithKSplit<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
-                                          M, N, K,
-                                          keel::c64(isAdd ? 1.0 : -1.0, 0.0), a.complexData(), aR,
-                                          b.complexData(), bR,
-                                          keel::c64(1.0, 0.0), acc.complexDataMut(), M, p);
+                ops::gemm<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
+                                     M, N, K,
+                                     keel::c64(isAdd ? 1.0 : -1.0, 0.0), a.complexData(), aR,
+                                     b.complexData(), bR,
+                                     keel::c64(1.0, 0.0), acc.complexDataMut(), M);
                 if (keel::vmath::all_imag_zero(acc.complexData(), M * N))
                     return narrowComplex(keel::move(acc), p);
                 return keel::move(acc);

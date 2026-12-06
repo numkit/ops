@@ -21,14 +21,6 @@
 // language/datatypes/casts_{highway,portable}.cpp).
 #include "types_detail.hpp"
 
-// Forward-declare the isnan/isinf/isfinite backend (defined in
-// math/arithmetic/isfinite_{highway,portable}.cpp — numkit::builtin::detail after C4).
-namespace numkit::builtin::detail {
-void doubleIsNaNLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-void doubleIsInfLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-void doubleIsFiniteLoop(const keel::f64 *in, keel::u8 *out, keel::usize n);
-} // namespace numkit::builtin::detail
-
 namespace numkit::builtin {
 
 // ════════════════════════════════════════════════════════════════════════

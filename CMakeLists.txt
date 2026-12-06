@@ -185,7 +185,7 @@ if(NOT TARGET keel::random)
     FetchContent_Declare(
         keel_random
         GIT_REPOSITORY https://github.com/keelcpp/random.git
-        GIT_TAG        eca9e074b8c977c1a7ba737bcf0a29e5b70bb7cc
+        GIT_TAG        673ceff340d28326ac22392fcf129034411cde81
     )
     FetchContent_MakeAvailable(keel_random)
 endif()
@@ -200,7 +200,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        26fd26f3d10a6490866409536d21a08b46e39e90
+        GIT_TAG        606a43f661c1291f210a9e25386e7741421a28a6
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -219,7 +219,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        57af796e6bf3f77ab94ab94188b6a031db529fae
+        GIT_TAG        ee2f3d05e0ce535b1b213cacc29c626fb998cc9d
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()
@@ -384,7 +384,6 @@ set(NUMKIT_OPS_SOURCES
     src/dsp/iir_filter.cpp
     src/optim/root_solve.cpp
     src/kernels/quantile_select.cpp
-    src/kernels/binary_scalar.cpp
     src/kernels/kernels.cpp
     src/fused/fused_complex.cpp
     src/fused/fused_scalar.cpp
@@ -395,7 +394,6 @@ if(NUMKIT_WITH_SIMD)
     list(APPEND NUMKIT_OPS_SOURCES
         src/kernels/binary_ops_highway.cpp
         src/kernels/compare_highway.cpp
-        src/kernels/nan_reductions_highway.cpp
         src/fused/fused_affine_clamp_highway.cpp
         src/fused/fused_affine_highway.cpp
         src/fused/fused_axpby_highway.cpp
@@ -410,7 +408,6 @@ else()
     list(APPEND NUMKIT_OPS_SOURCES
         src/kernels/binary_ops_portable.cpp
         src/kernels/compare_portable.cpp
-        src/kernels/nan_reductions_portable.cpp
         src/fused/fused_kernels_portable.cpp
     )
 endif()

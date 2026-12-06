@@ -1,24 +1,17 @@
-// toolboxes/builtin/src/math/elementary/backends/logical_reductions_portable.cpp
+// src/builtin/datafun/logical_reductions.cpp
 //
-// Scalar reference any() / all(). Compiled when NUMKIT_WITH_SIMD=OFF.
-// The Highway-dispatched variant lives in logical_reductions_highway.cpp;
-// behaviour is identical — same dim-dispatch, same LOGICAL output type,
-// same MATLAB-empty semantics (any([])=false, all([])=true). Only the
-// inner unit-stride scan loops differ (no Highway types here so the
-// portable build doesn't need the Highway include path).
+// MATLAB-semantics any() / all() tensor reductions over Value, delegating
+// unit-stride DOUBLE and LOGICAL scans to keel::vmath::{any_nonzero, all_nonzero}.
 
+#include <keel/arena.h>
 #include <keel/core.h>
 #include <keel/memory.h>
-#include <keel/arena.h>
+#include <keel/vmath.h>
 #include <numkit/builtin/elmat.hpp>
-
-#include <numkit/value/value.hpp>
-#include <numkit/value/error.hpp>
-#include <numkit/value/value.hpp>
-
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
-
+#include <numkit/value/error.hpp>
+#include <numkit/value/value.hpp>
 
 namespace numkit::builtin {
 namespace {
@@ -47,9 +40,13 @@ keel::u8 scanGeneric(const Value &x, keel::usize base, keel::usize n, keel::usiz
 template <bool IsAny>
 keel::u8 scanSlice(const Value &x, keel::usize base, keel::usize n, keel::usize stride)
 {
-    if (n == 0) return IsAny ? 0 : 1;
+    if (n == 0u) return IsAny ? 0 : 1;
     if (x.type() == ValueType::DOUBLE) {
         const keel::f64 *p = x.doubleData() + base;
+        if (stride == 1u) {
+            if constexpr (IsAny) return keel::vmath::any_nonzero<keel::f64>(p, n) ? 1 : 0;
+            else                 return keel::vmath::all_nonzero<keel::f64>(p, n) ? 1 : 0;
+        }
         for (keel::usize i = 0; i < n; ++i) {
             const bool nz = p[i * stride] != 0.0;
             if constexpr (IsAny) { if (nz)  return 1; }
@@ -59,6 +56,10 @@ keel::u8 scanSlice(const Value &x, keel::usize base, keel::usize n, keel::usize 
     }
     if (x.type() == ValueType::LOGICAL) {
         const keel::u8 *p = x.logicalData() + base;
+        if (stride == 1u) {
+            if constexpr (IsAny) return keel::vmath::any_nonzero<keel::u8>(p, n) ? 1 : 0;
+            else                 return keel::vmath::all_nonzero<keel::u8>(p, n) ? 1 : 0;
+        }
         for (keel::usize i = 0; i < n; ++i) {
             const bool nz = p[i * stride] != 0;
             if constexpr (IsAny) { if (nz)  return 1; }
@@ -88,13 +89,12 @@ Value logicalReduceImpl(const Value &x, keel::i32 dim, keel::Allocator *mr)
     const keel::i32 d = numkit::ops::resolveDim(x, dim, IsAny ? "any" : "all");
     const auto &dd = x.dims();
 
-    // ND fallback: rank ≥ 4 — stride arithmetic via scanSlice.
     if (dd.ndim() >= 4 && d >= 1 && d <= dd.ndim()) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         auto shape = numkit::ops::outShapeForDimND(x, d, scratch.allocator());
         Value out = Value::matrixND(shape.data(),
-                                      keel::as<keel::i32>(shape.size()),
-                                      ValueType::LOGICAL, mr);
+                                    keel::as<keel::i32>(shape.size()),
+                                    ValueType::LOGICAL, mr);
         keel::u8 *dst = out.logicalDataMut();
         const keel::usize sliceLen = dd.dim(d - 1);
         keel::usize B = 1;

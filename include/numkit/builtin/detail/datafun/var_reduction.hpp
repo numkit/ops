@@ -1,38 +1,42 @@
-// toolboxes/builtin/src/math/elementary/backends/var_reduction.hpp
+// include/numkit/builtin/detail/datafun/var_reduction.hpp
 //
-// Internal contract for SIMD-friendly two-pass variance used by
-// var / std in stats.cpp. Phase P5 of project_perf_optimization_plan.md.
-//
-// The previous Welford recurrence is numerically pristine but has a
-// data dependency between iterations (each step needs the running mean
-// and M2) → no SIMD. Two-pass trades 1-2 ULPs of precision at N=1M for
-// a fully vector-parallel inner loop:
-//   pass 1: SIMD sum  → mean
-//   pass 2: SIMD sum-of-squared-deviations → variance / (N or N-1)
-// At nk's 1e-12 test tolerances the precision delta is invisible.
+// MATLAB-semantics two-pass variance / row-accumulation adapters backed by
+// keel::vmath and keel::linalg::blas.
 
 #pragma once
 
 #include <keel/core.h>
+#include <keel/linalg/blas1.h>
+#include <keel/math.h>
+#include <keel/vmath.h>
 
 namespace numkit::builtin {
 
-// Returns (sum) of [p, p+n). SIMD-dispatched when NUMKIT_WITH_SIMD=ON.
-keel::f64 sumScan(const keel::f64 *p, keel::usize n);
+inline keel::f64 sumScan(const keel::f64 *p, keel::usize n) noexcept
+{
+    return keel::vmath::sum<keel::f64>(p, n);
+}
 
-// Returns sum_{i} (p[i] - mean)^2. SIMD-dispatched, FMA where available
-// for one rounding per term instead of two.
-keel::f64 sumSquaredDeviationsScan(const keel::f64 *p, keel::usize n, keel::f64 mean);
+inline keel::f64 sumSquaredDeviationsScan(const keel::f64 *p, keel::usize n, keel::f64 mean) noexcept
+{
+    return keel::vmath::sum_sq_dev<keel::f64>(p, n, mean);
+}
 
-// In-place vector accumulate: dst[i] += src[i] for i in [0, n). SIMD-
-// dispatched. Used by `sum(M, 2)` (column-pass row reduction): for each
-// column c, accumulate M[:, c] into a running totals vector. Cached
-// stores (NOT NT-stores) since dst is read every iteration.
-void addInto(keel::f64 *dst, const keel::f64 *src, keel::usize n);
+inline void addInto(keel::f64 *dst, const keel::f64 *src, keel::usize n) noexcept
+{
+    keel::linalg::blas::axpy<keel::f64>(n, 1.0, src, dst);
+}
 
-// Convenience: full two-pass variance. normFlag = 0 → sample (divide
-// by n-1), 1 → population (divide by n). Matches MATLAB var(X, 0/1).
-// Empty: NaN. n=1: 0 if normFlag==1 else NaN.
-keel::f64 varianceTwoPass(const keel::f64 *p, keel::usize n, keel::i32 normFlag);
+inline keel::f64 varianceTwoPass(const keel::f64 *p, keel::usize n, keel::i32 normFlag) noexcept
+{
+    if (n == 0u) return keel::kNaN;
+    // MATLAB rule: variance of a single observation is 0 for BOTH N-1 and N normalizations.
+    if (n == 1u) return 0.0;
+    const keel::f64 mean  = keel::vmath::sum<keel::f64>(p, n) / keel::as<keel::f64>(n);
+    const keel::f64 ss    = keel::vmath::sum_sq_dev<keel::f64>(p, n, mean);
+    const keel::f64 denom = (normFlag == 1) ? keel::as<keel::f64>(n)
+                                            : keel::as<keel::f64>(n - 1u);
+    return ss / denom;
+}
 
 } // namespace numkit::builtin

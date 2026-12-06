@@ -47,6 +47,9 @@ public:
         return gen_.genRes53();
     }
 
+    /// Hook for keel::random::uniform_f64(rng) so generic keel::random samplers draw from the active MATLAB stream.
+    keel::f64 next_f64() noexcept { return nextUniform(); }
+
     /// Session-aware standard normal N(0, 1): v4Normal() or v5Normal() in legacy mode, else
     /// MATLAB-exact 256-layer Marsaglia-Tsang Ziggurat on the MT19937 stream.
     keel::f64 nextNormal();
