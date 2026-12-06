@@ -3,6 +3,7 @@
 // NOTE: helpers.hpp is engine-free — it uses only the Value substrate + ops
 // factories, never Engine/CallContext. Keeping it off <nk/core/engine.hpp>
 // is what lets toolbox compute files include it without dragging in the engine.
+#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/math.h>
@@ -485,149 +486,125 @@ Value elementwiseDouble(const Value &a, const Value &b, Op op, keel::Allocator *
 // *Impl below does the raw complex computation.
 // ============================================================
 template<typename Op>
-Value elementwiseComplexImpl(const Value &a, const Value &b, Op op, keel::Allocator *mr = nullptr)
+Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
+                             keel::Allocator *mr = nullptr, bool *outAnyImag = nullptr)
 {
     const bool outSingle = a.isSingleComplex() || a.type() == ValueType::SINGLE ||
                            b.isSingleComplex() || b.type() == ValueType::SINGLE;
-    auto finalize = [&](Value &&r) -> Value {
+    auto finalize = [&](Value &&r, bool anyImag) -> Value {
+        if (outAnyImag) *outAnyImag = anyImag;
         if (outSingle && r.isComplex()) r.setSingleComplex(true);
         return keel::move(r);
     };
     if (a.isEmpty() || b.isEmpty())
-        return finalize(emptyResultForBinary(a, b, ValueType::COMPLEX, mr));
-    auto [ca, cb] = promoteToComplex(a, b, mr);
-    if (ca.isScalar() && cb.isScalar())
-        return finalize(Value::complexScalar(op(ca.toComplex(), cb.toComplex()), mr));
+        return finalize(emptyResultForBinary(a, b, ValueType::COMPLEX, mr), false);
 
-    // ND fallback (rank ≥ 4 or NumPy-style broadcast past 3D)
-    if (ca.dims().ndim() >= 4 || cb.dims().ndim() >= 4) {
-        if (ca.isScalar()) {
-            auto r = createLike(cb, ValueType::COMPLEX, mr);
-            keel::c64 s = ca.toComplex();
-            const keel::c64 *db = cb.complexData();
-            keel::c64 *dst = r.complexDataMut();
-            for (keel::usize i = 0; i < cb.numel(); ++i) dst[i] = op(s, db[i]);
-            return finalize(keel::move(r));
-        }
-        if (cb.isScalar()) {
-            auto r = createLike(ca, ValueType::COMPLEX, mr);
-            keel::c64 s = cb.toComplex();
-            const keel::c64 *da = ca.complexData();
-            keel::c64 *dst = r.complexDataMut();
-            for (keel::usize i = 0; i < ca.numel(); ++i) dst[i] = op(da[i], s);
-            return finalize(keel::move(r));
-        }
-        Dims outD;
-        if (!broadcastDimsND(ca.dims(), cb.dims(), outD))
-            throw numkit::Error("ND dimensions must broadcast: each axis must match or be 1");
-        auto r = createForDims(outD, ValueType::COMPLEX, mr);
-        const keel::c64 *da = ca.complexData(), *db = cb.complexData();
-        keel::c64 *dst = r.complexDataMut();
-        forEachNDPair(ca.dims(), cb.dims(), outD,
-            [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
-                dst[outIdx] = op(da[aOff], db[bOff]);
-            });
-        return finalize(keel::move(r));
+    auto readCxElem = [](const Value &v, keel::usize idx) noexcept -> keel::c64 {
+        if (v.isComplex()) return v.complexData()[idx];
+        if (v.type() == ValueType::DOUBLE) return keel::c64(v.doubleData()[idx], 0.0);
+        if (v.type() == ValueType::SINGLE) return keel::c64(keel::as<keel::f64>(v.singleData()[idx]), 0.0);
+        return keel::c64(v.elemAsDouble(idx), 0.0);
+    };
+
+    if (a.isScalar() && b.isScalar()) {
+        const keel::c64 res = op(readCxElem(a, 0u), readCxElem(b, 0u));
+        return finalize(Value::complexScalar(res, mr), res.imag() != 0.0);
     }
 
-    if (ca.dims().is3D() || cb.dims().is3D()) {
-        if (ca.isScalar()) {
-            auto r = createLike(cb, ValueType::COMPLEX, mr);
-            keel::c64 s = ca.toComplex();
-            for (keel::usize i = 0; i < cb.numel(); ++i)
-                r.complexDataMut()[i] = op(s, cb.complexData()[i]);
-            return finalize(keel::move(r));
-        }
-        if (cb.isScalar()) {
-            auto r = createLike(ca, ValueType::COMPLEX, mr);
-            keel::c64 s = cb.toComplex();
-            for (keel::usize i = 0; i < ca.numel(); ++i)
-                r.complexDataMut()[i] = op(ca.complexData()[i], s);
-            return finalize(keel::move(r));
-        }
-        const keel::usize aR = ca.dims().rows(), aC = ca.dims().cols();
-        const keel::usize aP = ca.dims().is3D() ? ca.dims().pages() : 1;
-        const keel::usize bR = cb.dims().rows(), bC = cb.dims().cols();
-        const keel::usize bP = cb.dims().is3D() ? cb.dims().pages() : 1;
-        keel::usize outR, outC, outP;
-        if (!broadcastDims3D(aR, aC, aP, bR, bC, bP, outR, outC, outP))
-            throw numkit::Error(
-                "3D dimensions must broadcast: each axis must match or be 1");
+    constexpr keel::usize kCxParThresh = numkit::detail::kCheapElementwiseThreshold / 2u;
 
-        if (aR == bR && aC == bC && aP == bP) {
-            auto r = createLike(ca, ValueType::COMPLEX, mr);
-            for (keel::usize i = 0; i < ca.numel(); ++i)
-                r.complexDataMut()[i] = op(ca.complexData()[i], cb.complexData()[i]);
-            return finalize(keel::move(r));
-        }
-        auto r = (outP > 1) ? Value::matrix3d(outR, outC, outP, ValueType::COMPLEX, mr)
-                            : Value::matrix(outR, outC, ValueType::COMPLEX, mr);
+    if (!a.isScalar() && !b.isScalar() && a.dims() == b.dims()) {
+        auto r = createLikeUninit(a, ValueType::COMPLEX, mr);
         keel::c64 *dst = r.complexDataMut();
-        const keel::c64 *da = ca.complexData(), *db = cb.complexData();
-        for (keel::usize pp = 0; pp < outP; ++pp)
-            for (keel::usize cc = 0; cc < outC; ++cc)
-                for (keel::usize rr = 0; rr < outR; ++rr) {
-                    const keel::usize aOff = broadcastOffset3D(rr, cc, pp, aR, aC, aP);
-                    const keel::usize bOff = broadcastOffset3D(rr, cc, pp, bR, bC, bP);
-                    dst[pp * outR * outC + cc * outR + rr] = op(da[aOff], db[bOff]);
+        const keel::usize n = a.numel();
+        keel::Atomic<keel::u8> anyImag(0u);
+        numkit::detail::parallel_for(n, kCxParThresh,
+            [&](keel::usize s, keel::usize e) {
+                bool localImag = false;
+                for (keel::usize i = s; i < e; ++i) {
+                    const keel::c64 v = op(readCxElem(a, i), readCxElem(b, i));
+                    if (v.imag() != 0.0) localImag = true;
+                    dst[i] = v;
                 }
-        return finalize(keel::move(r));
+                if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
+                    anyImag.store(1u, keel::MemoryOrder::Relaxed);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return finalize(keel::move(r), anyImag.load(keel::MemoryOrder::Relaxed) != 0u);
     }
 
-    keel::usize ar = ca.dims().rows(), ac = ca.dims().cols();
-    keel::usize br = cb.dims().rows(), bc = cb.dims().cols();
-    keel::usize outR, outC;
-    if (!broadcastDims(ar, ac, br, bc, outR, outC)) {
-        auto msg = keel::format("Matrix dimensions must agree. a=[{}x{}], b=[{}x{}] (line 454)",
-                                ar, ac, br, bc);
-        throw numkit::Error(msg.c_str());
-    }
-
-    if (ar == br && ac == bc) {
-        auto r = Value::complexMatrixUninit(outR, outC, mr);
-        const keel::c64 *da = ca.complexData(), *db = cb.complexData();
-        keel::c64 *dst = r.complexDataMut();
-        const keel::usize n = ca.numel();
-        for (keel::usize i = 0; i < n; ++i)
-            dst[i] = op(da[i], db[i]);
-        return finalize(keel::move(r));
-    }
-
-    auto r = Value::complexMatrixUninit(outR, outC, mr);
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 454");
+    auto r = createForDimsUninit(outD, ValueType::COMPLEX, mr);
     keel::c64 *dst = r.complexDataMut();
-    const keel::c64 *da = ca.complexData(), *db = cb.complexData();
-    if (ar == outR && br == outR) {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::c64 *aCol = da + ((ac == 1) ? 0 : c * outR);
-            const keel::c64 *bCol = db + ((bc == 1) ? 0 : c * outR);
-            keel::c64 *dCol = dst + c * outR;
-            for (keel::usize row = 0; row < outR; ++row)
-                dCol[row] = op(aCol[row], bCol[row]);
-        }
-    } else if (ar == outR && br == 1) {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::c64 *aCol = da + ((ac == 1) ? 0 : c * outR);
-            const keel::c64 sb = db[(bc == 1) ? 0 : c];
-            keel::c64 *dCol = dst + c * outR;
-            for (keel::usize row = 0; row < outR; ++row)
-                dCol[row] = op(aCol[row], sb);
-        }
-    } else if (ar == 1 && br == outR) {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::c64 sa = da[(ac == 1) ? 0 : c];
-            const keel::c64 *bCol = db + ((bc == 1) ? 0 : c * outR);
-            keel::c64 *dCol = dst + c * outR;
-            for (keel::usize row = 0; row < outR; ++row)
-                dCol[row] = op(sa, bCol[row]);
-        }
-    } else {
-        for (keel::usize c = 0; c < outC; ++c) {
-            const keel::c64 sa = da[(ac == 1) ? 0 : c];
-            const keel::c64 sb = db[(bc == 1) ? 0 : c];
-            dst[c] = op(sa, sb);
-        }
+    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    const keel::usize D0   = cb.dim[0];
+    const keel::usize stA0 = cb.strideA[0];
+    const keel::usize stB0 = cb.strideB[0];
+
+    if (cb.ndim <= 1) {
+        keel::Atomic<keel::u8> anyImag(0u);
+        numkit::detail::parallel_for(D0, kCxParThresh,
+            [&](keel::usize s, keel::usize e) {
+                bool localImag = false;
+                for (keel::usize i = s; i < e; ++i) {
+                    const keel::c64 va = readCxElem(a, stA0 == 0u ? 0u : i);
+                    const keel::c64 vb = readCxElem(b, stB0 == 0u ? 0u : i);
+                    const keel::c64 v  = op(va, vb);
+                    if (v.imag() != 0.0) localImag = true;
+                    dst[i] = v;
+                }
+                if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
+                    anyImag.store(1u, keel::MemoryOrder::Relaxed);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+        return finalize(keel::move(r), anyImag.load(keel::MemoryOrder::Relaxed) != 0u);
     }
-    return finalize(keel::move(r));
+
+    keel::usize outerSlices = 1u;
+    for (keel::i32 k = 1; k < cb.ndim; ++k) outerSlices *= cb.dim[k];
+    const keel::usize total = outerSlices * D0;
+    const keel::usize thresh = (total >= kCxParThresh && outerSlices >= 2u) ? 2u : (outerSlices + 1u);
+    keel::Atomic<keel::u8> anyImag(0u);
+    numkit::detail::parallel_for(outerSlices, thresh,
+        [&](keel::usize s0, keel::usize s1) {
+            bool localImag = false;
+            keel::usize coord[Dims::kMaxRank];
+            keel::usize rem = s0;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                coord[k] = rem % cb.dim[k];
+                rem /= cb.dim[k];
+            }
+            keel::usize aBase = 0u, bBase = 0u;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                aBase += coord[k] * cb.strideA[k];
+                bBase += coord[k] * cb.strideB[k];
+            }
+            for (keel::usize s = s0; s < s1; ++s) {
+                keel::c64 *dCol = dst + s * D0;
+                for (keel::usize i = 0u; i < D0; ++i) {
+                    const keel::c64 va = readCxElem(a, aBase + (stA0 == 0u ? 0u : i));
+                    const keel::c64 vb = readCxElem(b, bBase + (stB0 == 0u ? 0u : i));
+                    const keel::c64 v  = op(va, vb);
+                    if (v.imag() != 0.0) localImag = true;
+                    dCol[i] = v;
+                }
+                for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                    if (++coord[k] < cb.dim[k]) {
+                        aBase += cb.strideA[k];
+                        bBase += cb.strideB[k];
+                        break;
+                    }
+                    coord[k] = 0u;
+                    aBase -= (cb.dim[k] - 1u) * cb.strideA[k];
+                    bBase -= (cb.dim[k] - 1u) * cb.strideB[k];
+                }
+            }
+            if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
+                anyImag.store(1u, keel::MemoryOrder::Relaxed);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+    return finalize(keel::move(r), anyImag.load(keel::MemoryOrder::Relaxed) != 0u);
 }
 
 // Public entry: raw complex elementwise op, then narrow an all-real result to
@@ -635,7 +612,11 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op, keel::Alloca
 template<typename Op>
 Value elementwiseComplex(const Value &a, const Value &b, Op op, keel::Allocator *mr = nullptr)
 {
-    return narrowComplex(elementwiseComplexImpl(a, b, keel::move(op), mr), mr);
+    bool anyImag = false;
+    Value r = elementwiseComplexImpl(a, b, keel::move(op), mr, &anyImag);
+    if (anyImag || r.isEmpty())
+        return r;
+    return narrowComplex(keel::move(r), mr);
 }
 
 // ============================================================
@@ -645,24 +626,38 @@ template<typename Op>
 Value unaryDouble(const Value &a, Op op, keel::Allocator *mr = nullptr)
 {
     if (a.type() == ValueType::SINGLE) {
-        auto r = createLike(a, ValueType::SINGLE, mr);
+        if (a.numel() == 0u)
+            return createLike(a, ValueType::SINGLE, mr);
+        auto r = createLikeUninit(a, ValueType::SINGLE, mr);
         const keel::f32 *src = static_cast<const keel::f32 *>(a.rawData());
         keel::f32 *dst = static_cast<keel::f32 *>(r.rawDataMut());
-        for (keel::usize i = 0; i < a.numel(); ++i)
-            dst[i] = keel::as<keel::f32>(op(keel::as<keel::f64>(src[i])));
+        const keel::usize n = a.numel();
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [&](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    dst[i] = keel::as<keel::f32>(op(keel::as<keel::f64>(src[i])));
+            },
+            numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
     if (a.isScalar())
         return Value::scalar(op(a.toScalar()), mr);
-    auto r = createLike(a, ValueType::DOUBLE, mr);
+    if (a.numel() == 0u)
+        return createLike(a, ValueType::DOUBLE, mr);
+    auto r = createLikeUninit(a, ValueType::DOUBLE, mr);
+    const keel::usize n = a.numel();
     if (a.type() == ValueType::DOUBLE) {
         const keel::f64 *src = a.doubleData();
         keel::f64 *dst = r.doubleDataMut();
-        for (keel::usize i = 0; i < a.numel(); ++i)
-            dst[i] = op(src[i]);
+        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+            [&](keel::usize s, keel::usize e) {
+                for (keel::usize i = s; i < e; ++i)
+                    dst[i] = op(src[i]);
+            },
+            numkit::detail::kElementwiseMaxWorkers);
     } else {
         keel::f64 *dst = r.doubleDataMut();
-        for (keel::usize i = 0; i < a.numel(); ++i)
+        for (keel::usize i = 0; i < n; ++i)
             dst[i] = op(a.elemAsDouble(i));
     }
     return r;
@@ -673,23 +668,50 @@ Value unaryDouble(const Value &a, Op op, keel::Allocator *mr = nullptr)
 // (MATLAB: uminus/uplus/conj and unary math of an all-real complex give real).
 // ============================================================
 template<typename Op>
-Value unaryComplexImpl(const Value &a, Op op, keel::Allocator *mr = nullptr)
+Value unaryComplexImpl(const Value &a, Op op, keel::Allocator *mr = nullptr, bool *outAnyImag = nullptr)
 {
     if (a.isScalar()) {
-        auto r = Value::complexScalar(op(a.toComplex()), mr);
+        const keel::c64 v = op(a.toComplex());
+        if (outAnyImag) *outAnyImag = (v.imag() != 0.0);
+        auto r = Value::complexScalar(v, mr);
         if (a.isSingleComplex()) r.setSingleComplex(true);
         return r;
     }
-    auto r = createLike(a, ValueType::COMPLEX, mr);
+    if (a.numel() == 0u) {
+        if (outAnyImag) *outAnyImag = false;
+        auto r = createLike(a, ValueType::COMPLEX, mr);
+        if (a.isSingleComplex()) r.setSingleComplex(true);
+        return r;
+    }
+    auto r = createLikeUninit(a, ValueType::COMPLEX, mr);
     if (a.isSingleComplex()) r.setSingleComplex(true);
-    for (keel::usize i = 0; i < a.numel(); ++i)
-        r.complexDataMut()[i] = op(a.complexData()[i]);
+    const keel::c64 *src = a.complexData();
+    keel::c64 *dst = r.complexDataMut();
+    const keel::usize n = a.numel();
+    keel::Atomic<keel::u8> anyImag(0u);
+    numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold / 2u,
+        [&](keel::usize s, keel::usize e) {
+            bool localImag = false;
+            for (keel::usize i = s; i < e; ++i) {
+                const keel::c64 v = op(src[i]);
+                if (v.imag() != 0.0) localImag = true;
+                dst[i] = v;
+            }
+            if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
+                anyImag.store(1u, keel::MemoryOrder::Relaxed);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+    if (outAnyImag) *outAnyImag = (anyImag.load(keel::MemoryOrder::Relaxed) != 0u);
     return r;
 }
 template<typename Op>
 Value unaryComplex(const Value &a, Op op, keel::Allocator *mr = nullptr)
 {
-    return narrowComplex(unaryComplexImpl(a, keel::move(op), mr), mr);
+    bool anyImag = false;
+    Value r = unaryComplexImpl(a, keel::move(op), mr, &anyImag);
+    if (anyImag || r.isEmpty())
+        return r;
+    return narrowComplex(keel::move(r), mr);
 }
 
 // ============================================================
