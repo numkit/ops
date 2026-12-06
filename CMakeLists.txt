@@ -125,7 +125,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        c99c177359405b4bd4e38f8e1329912c62353d0c
+        GIT_TAG        2a47a391be8a449d9d0e3ddfe495a0fdfd7be37b
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -140,7 +140,7 @@ if(NOT TARGET keel::compress)
     FetchContent_Declare(
         keel_compress
         GIT_REPOSITORY https://github.com/keelcpp/compress.git
-        GIT_TAG        b80efc94df345f1cd076358e970b770e6074c06d
+        GIT_TAG        420ebbcaae0931f8e248cc7a7bcaf524f12a54c5
     )
     FetchContent_MakeAvailable(keel_compress)
 endif()
@@ -155,7 +155,7 @@ if(NOT TARGET keel::imagefile)
     FetchContent_Declare(
         keel_imagefile
         GIT_REPOSITORY https://github.com/keelcpp/imagefile.git
-        GIT_TAG        bfb69653469f62126136b6eeef3c7f31835f895f
+        GIT_TAG        7c9d02c5b098a6e21dc2d05d49abcf243e82fe4c
     )
     FetchContent_MakeAvailable(keel_imagefile)
 endif()
@@ -170,7 +170,7 @@ if(NOT TARGET keel::fft)
     FetchContent_Declare(
         keel_fft
         GIT_REPOSITORY https://github.com/keelcpp/fft.git
-        GIT_TAG        702a18bbed10b78dfc5e1814f62373a8a55b9717
+        GIT_TAG        0f3b60d30dc8392cd909ee688fd1127284d26056
     )
     FetchContent_MakeAvailable(keel_fft)
 endif()
@@ -185,7 +185,7 @@ if(NOT TARGET keel::random)
     FetchContent_Declare(
         keel_random
         GIT_REPOSITORY https://github.com/keelcpp/random.git
-        GIT_TAG        b8596e428d0402027c4b0f8039915d89353d03f5
+        GIT_TAG        eca9e074b8c977c1a7ba737bcf0a29e5b70bb7cc
     )
     FetchContent_MakeAvailable(keel_random)
 endif()
@@ -200,7 +200,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        945d9ebd2f231d22b857d701569197b9c32561f8
+        GIT_TAG        26fd26f3d10a6490866409536d21a08b46e39e90
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -219,7 +219,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        519f5249cae39e195c79c5184c063bad8ec2a4ec
+        GIT_TAG        57af796e6bf3f77ab94ab94188b6a031db529fae
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()
