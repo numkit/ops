@@ -143,7 +143,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        606a43f661c1291f210a9e25386e7741421a28a6
+        GIT_TAG        fcd2097ef5adefeb9d47bd452a82f02cfd7014e3
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -162,7 +162,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        ee2f3d05e0ce535b1b213cacc29c626fb998cc9d
+        GIT_TAG        454a10bfb3838d87d0ec2a5e1df3fa55c87a3b20
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()
