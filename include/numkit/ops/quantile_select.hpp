@@ -21,4 +21,9 @@ namespace numkit::ops {
 // copy. Returns NaN for n == 0.
 keel::f64 sliceQuantile(keel::f64 *s, keel::usize n, keel::f64 p);
 
+// Read-only parallel radix-selection median over src[0, n).
+// Does NOT mutate `src` and avoids allocating an O(n) scratch copy on large arrays.
+// Propagates NaN ('includenan' default); returns NaN for n == 0.
+keel::f64 sliceMedianReadOnly(const keel::f64 *src, keel::usize n);
+
 } // namespace numkit::ops

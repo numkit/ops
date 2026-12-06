@@ -645,6 +645,9 @@ enum class NanPlace {
     Last    ///< Put NaNs at the end
 };
 
+/// @brief Sorts array elements in ascending or descending order without allocating sort indices (`B = sort(x, ...)`).
+Value sortValues(const Value &x, keel::i32 dim = 0, bool descend = false, NanPlace nanPlace = NanPlace::Auto, keel::Allocator *mr = nullptr);
+
 /// @brief Sorts array elements in ascending or descending order (`[B, I] = sort(x, dim, direction)`).
 /// @param x Input array.
 /// @param dim Operating dimension (0 for first non-singleton).

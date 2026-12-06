@@ -8,7 +8,9 @@
 #include <keel/ref.h>
 #include <keel/arena.h>
 #include <keel/array.h>
+#include <keel/atomic.h>
 #include <keel/math.h>
+#include <keel/thread_pool.h>
 #include <numkit/builtin/datafun.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/value_type.hpp>
@@ -34,6 +36,39 @@ keel::usize toSubIndex(keel::f64 v, keel::usize maxAllowed, const char *fn)
         throw Error(keel::format("{}: subscript exceeds output dimension", fn),
                      0, 0, fn, "", keel::format("numkit:{}:subOOB", fn));
     return idx;
+}
+
+// Fast UB-free 1-based subscript check for exact integers in [1, maxAllowed];
+// falls back to `toSubIndex` for near-integers within 1e-9 or invalid inputs.
+inline keel::usize toSubIndexFast(keel::f64 v, keel::usize maxAllowed, keel::f64 maxAllowedF64, const char *fn)
+{
+    if (maxAllowed > 0 && v >= 1.0 && v <= maxAllowedF64) [[likely]] {
+        const keel::usize idx = keel::as<keel::usize>(v);
+        if (keel::as<keel::f64>(idx) == v) [[likely]]
+            return idx;
+    }
+    return toSubIndex(v, maxAllowed, fn);
+}
+
+inline bool trySubIndexNoThrow(keel::f64 v, keel::usize maxAllowed, keel::f64 maxAllowedF64, keel::usize &outZeroBased) noexcept
+{
+    if (v >= 1.0 && v <= maxAllowedF64) [[likely]] {
+        const keel::usize idx = keel::as<keel::usize>(v);
+        if (keel::as<keel::f64>(idx) == v) [[likely]] {
+            outZeroBased = idx - 1u;
+            return true;
+        }
+    }
+    if (!keel::is_finite(v) || v < 1.0)
+        return false;
+    const keel::f64 rounded = keel::round(v);
+    if (keel::abs(v - rounded) > 1e-9)
+        return false;
+    const keel::usize idx = keel::as<keel::usize>(rounded);
+    if (maxAllowed > 0 && idx > maxAllowed)
+        return false;
+    outZeroBased = idx - 1u;
+    return true;
 }
 
 keel::f64 identityFor(AccumReducer op)
@@ -166,6 +201,121 @@ Value accumarray(const Value &subs, const Value &vals, keel::ArrayRef<keel::usiz
 
     if (total == 0)
         return out;
+
+    // Fast path for 1D Sum with default fillVal == 0.0: no `touched` array needed,
+    // and when N >= 65536 && total <= 131072, accumulate into private L2-resident
+    // per-worker histograms via `keel::parallel_team`!
+    if (D == 1u && op == AccumReducer::Sum && fillVal == 0.0 && keel::bit_cast<keel::u64>(fillVal) == 0ULL) {
+        const keel::f64 *subPtr = subs.doubleData();
+        const keel::usize maxIdx = shape[0];
+        const keel::f64 maxIdxF64 = keel::as<keel::f64>(maxIdx);
+        const keel::u32 hw = keel::hardware_concurrency();
+
+        if (N >= 65536u && total <= 131072u && hw > 1u && !keel::in_parallel_region()) {
+            const keel::u32 reqThreads = keel::min<keel::u32>(hw, 8u);
+            keel::Atomic<keel::usize> firstBadRow{N};
+
+            if (valIsScalar && N <= 0xFFFFFFFFULL) {
+                const keel::f64 vScalar = vals.toScalar();
+                const keel::usize stride = (total + 15u) & ~keel::usize{15u};
+                auto localCounts = scratch.zero_slice<keel::u32>(keel::as<keel::usize>(reqThreads) * stride, keel::kCacheLineSize);
+                keel::u32 *lcBase = localCounts.data();
+
+                keel::parallel_team(reqThreads, [&](keel::u32 tid, keel::u32 nt, keel::TeamBarrier &barrier) noexcept {
+                    keel::u32 sense = 0u;
+                    const keel::usize chunk = (N + keel::as<keel::usize>(nt) - 1u) / keel::as<keel::usize>(nt);
+                    const keel::usize r0 = keel::min(N, keel::as<keel::usize>(tid) * chunk);
+                    const keel::usize r1 = keel::min(N, r0 + chunk);
+                    keel::u32 *myHist = lcBase + keel::as<keel::usize>(tid) * stride;
+
+                    for (keel::usize r = r0; r < r1; ++r) {
+                        keel::usize bin = 0;
+                        if (!trySubIndexNoThrow(subPtr[r], maxIdx, maxIdxF64, bin)) [[unlikely]] {
+                            keel::usize cur = firstBadRow.load(keel::MemoryOrder::Relaxed);
+                            while (r < cur && !firstBadRow.compare_exchange_weak(cur, r, keel::MemoryOrder::Relaxed)) {}
+                            break;
+                        }
+                        myHist[bin] += 1u;
+                    }
+                    barrier.wait(sense);
+                    if (firstBadRow.load(keel::MemoryOrder::Relaxed) < N)
+                        return;
+
+                    const keel::usize bChunk = (total + keel::as<keel::usize>(nt) - 1u) / keel::as<keel::usize>(nt);
+                    const keel::usize b0 = keel::min(total, keel::as<keel::usize>(tid) * bChunk);
+                    const keel::usize b1 = keel::min(total, b0 + bChunk);
+                    for (keel::usize b = b0; b < b1; ++b) {
+                        keel::u64 cnt = 0;
+                        for (keel::u32 t = 0; t < nt; ++t)
+                            cnt += lcBase[keel::as<keel::usize>(t) * stride + b];
+                        dst[b] = keel::as<keel::f64>(cnt) * vScalar;
+                    }
+                });
+
+                const keel::usize bad = firstBadRow.load(keel::MemoryOrder::Relaxed);
+                if (bad < N)
+                    (void)toSubIndex(subPtr[bad], maxIdx, fn);
+                return out;
+            }
+
+            const keel::f64 *valPtr = valIsScalar ? nullptr : vals.doubleData();
+            const keel::f64 vScalar = valIsScalar ? vals.toScalar() : 0.0;
+            const keel::usize stride = (total + 7u) & ~keel::usize{7u};
+            auto localSums = scratch.zero_slice<keel::f64>(keel::as<keel::usize>(reqThreads) * stride, keel::kCacheLineSize);
+            keel::f64 *lsBase = localSums.data();
+
+            keel::parallel_team(reqThreads, [&](keel::u32 tid, keel::u32 nt, keel::TeamBarrier &barrier) noexcept {
+                keel::u32 sense = 0u;
+                const keel::usize chunk = (N + keel::as<keel::usize>(nt) - 1u) / keel::as<keel::usize>(nt);
+                const keel::usize r0 = keel::min(N, keel::as<keel::usize>(tid) * chunk);
+                const keel::usize r1 = keel::min(N, r0 + chunk);
+                keel::f64 *myHist = lsBase + keel::as<keel::usize>(tid) * stride;
+
+                for (keel::usize r = r0; r < r1; ++r) {
+                    keel::usize bin = 0;
+                    if (!trySubIndexNoThrow(subPtr[r], maxIdx, maxIdxF64, bin)) [[unlikely]] {
+                        keel::usize cur = firstBadRow.load(keel::MemoryOrder::Relaxed);
+                        while (r < cur && !firstBadRow.compare_exchange_weak(cur, r, keel::MemoryOrder::Relaxed)) {}
+                        break;
+                    }
+                    myHist[bin] += valIsScalar ? vScalar : valPtr[r];
+                }
+                barrier.wait(sense);
+                if (firstBadRow.load(keel::MemoryOrder::Relaxed) < N)
+                    return;
+
+                const keel::usize bChunk = (total + keel::as<keel::usize>(nt) - 1u) / keel::as<keel::usize>(nt);
+                const keel::usize b0 = keel::min(total, keel::as<keel::usize>(tid) * bChunk);
+                const keel::usize b1 = keel::min(total, b0 + bChunk);
+                for (keel::usize b = b0; b < b1; ++b) {
+                    keel::f64 acc = 0.0;
+                    for (keel::u32 t = 0; t < nt; ++t)
+                        acc += lsBase[keel::as<keel::usize>(t) * stride + b];
+                    dst[b] = acc;
+                }
+            });
+
+            const keel::usize bad = firstBadRow.load(keel::MemoryOrder::Relaxed);
+            if (bad < N)
+                (void)toSubIndex(subPtr[bad], maxIdx, fn);
+            return out;
+        }
+
+        if (valIsScalar) {
+            const keel::f64 vScalar = vals.toScalar();
+            for (keel::usize r = 0; r < N; ++r) {
+                const keel::usize s = toSubIndexFast(subPtr[r], maxIdx, maxIdxF64, fn);
+                dst[s - 1u] += vScalar;
+            }
+        } else {
+            const keel::f64 *valPtr = vals.doubleData();
+            for (keel::usize r = 0; r < N; ++r) {
+                const keel::usize s = toSubIndexFast(subPtr[r], maxIdx, maxIdxF64, fn);
+                dst[s - 1u] += valPtr[r];
+            }
+        }
+        return out;
+    }
 
     auto touched = keel::Array<keel::u8>(total, scratch.allocator());
     const bool needCount = (op == AccumReducer::Mean);
