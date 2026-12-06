@@ -68,6 +68,15 @@ Value times(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 /// @see times, pagemtimes, mrdivide, mldivide
 Value mtimes(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
+/// @brief Matrix multiplication with fused operand transposes (`trans`: 0=NoTrans, 1=Trans, 2=ConjTrans).
+Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8 transB,
+                       keel::Allocator *mr = nullptr);
+
+/// @brief Fused matrix multiply-accumulate `acc +/- op(A) * op(B)` (reuses `acc` in place when unique).
+Value mtimesAccumulate(Value &acc, bool isAdd,
+                       const Value &a, keel::u8 transA, const Value &b, keel::u8 transB,
+                       keel::Allocator *mr = nullptr);
+
 /// @brief Elementwise right division (`y = a ./ b`).
 ///
 /// Divides each element of `a` by the corresponding element of `b` with singleton expansion.

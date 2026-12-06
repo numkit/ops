@@ -10,7 +10,9 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/string.h>
+#include <keel/vmath.h>
 #include <numkit/value/value.hpp>
+#include <numkit/ops/blas3.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
 #include <numkit/ops/compare.hpp>
@@ -689,18 +691,70 @@ inline void runPageMatmulSerial(const T * __restrict a, const T * __restrict b, 
 }
 
 template <typename T>
-inline void runPageMatmul(const T *a, const T *b, T *c,
-                          keel::usize M, keel::usize N, keel::usize K,
-                          bool serialWorker = false)
+inline ops::MatrixTranspose toPageBlasTrans(TranspOp tr) noexcept
 {
-    if constexpr (keel::IsSame<T, keel::f64>) {
-        if (serialWorker)
-            ops::detail::matmulDoubleLoopSerial(a, b, c, M, N, K);
-        else
-            ops::detail::matmulDoubleLoop(a, b, c, M, N, K);
+    if (tr == TranspOp::None) return ops::MatrixTranspose::NoTrans;
+    if constexpr (keel::IsSame<T, keel::c64>) {
+        return (tr == TranspOp::CTranspose) ? ops::MatrixTranspose::ConjTrans
+                                            : ops::MatrixTranspose::Trans;
+    } else {
+        return ops::MatrixTranspose::Trans;
+    }
+}
+
+template <typename T>
+inline void runPageMatmulTrans(const T *xp, keel::usize lda, TranspOp tx,
+                               const T *yp, keel::usize ldb, TranspOp ty,
+                               T *zp, keel::usize M, keel::usize N, keel::usize K,
+                               bool serialWorker = false)
+{
+    if (M == 1u && N == 1u) {
+        if constexpr (keel::IsSame<T, keel::c64>) {
+            const bool conjX = (tx == TranspOp::CTranspose);
+            const bool conjY = (ty == TranspOp::CTranspose);
+            // Note: keel::vmath::dot_conj(u, v) computes sum(u * conj(v)).
+            if (!conjX && !conjY)      zp[0] = keel::vmath::dot<keel::c64>(xp, yp, K);
+            else if (conjX && !conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(yp, xp, K);
+            else if (!conjX && conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(xp, yp, K);
+            else                       zp[0] = keel::conj(keel::vmath::dot<keel::c64>(xp, yp, K));
+        } else {
+            zp[0] = keel::vmath::dot<T>(xp, yp, K);
+        }
         return;
     }
-    runPageMatmulSerial<T>(a, b, c, M, N, K);
+    if (M == 1u && ty == TranspOp::None) {
+        if constexpr (keel::IsSame<T, keel::c64>) {
+            if (tx == TranspOp::CTranspose) {
+                for (keel::usize j = 0u; j < N; ++j)
+                    zp[j] = keel::vmath::dot_conj<keel::c64>(yp + j * ldb, xp, K);
+            } else {
+                for (keel::usize j = 0u; j < N; ++j)
+                    zp[j] = keel::vmath::dot<keel::c64>(xp, yp + j * ldb, K);
+            }
+        } else {
+            for (keel::usize j = 0u; j < N; ++j)
+                zp[j] = keel::vmath::dot<T>(xp, yp + j * ldb, K);
+        }
+        return;
+    }
+    if constexpr (keel::IsSame<T, keel::f64>) {
+        if (tx == TranspOp::None && ty == TranspOp::None && lda == M && ldb == K) {
+            if (serialWorker)
+                ops::detail::matmulDoubleLoopSerial(xp, yp, zp, M, N, K);
+            else
+                ops::detail::matmulDoubleLoop(xp, yp, zp, M, N, K);
+            return;
+        }
+    }
+    auto makeS = [](keel::f64 v) constexpr noexcept -> T {
+        if constexpr (keel::IsSame<T, keel::c64>) return keel::c64(v, 0.0);
+        else return static_cast<T>(v);
+    };
+    ops::gemm<T>(toPageBlasTrans<T>(tx), toPageBlasTrans<T>(ty),
+                 M, N, K,
+                 makeS(1.0), xp, lda,
+                 yp, ldb,
+                 makeS(0.0), zp, M);
 }
 
 template <typename T> constexpr ValueType pagemtimesElemMType();
@@ -813,21 +867,23 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
     const keel::usize yPageStride = yRowDim * yColDim;
     const keel::usize zPageStride = M * N;
 
-    const bool xDirect = (x.type() == pagemtimesElemMType<T>()) && (tx == TranspOp::None);
-    const bool yDirect = (y.type() == pagemtimesElemMType<T>()) && (ty == TranspOp::None);
+    const bool xDirect = (x.type() == pagemtimesElemMType<T>());
+    const bool yDirect = (y.type() == pagemtimesElemMType<T>());
+    const keel::usize lda = keel::max<keel::usize>(xRowDim, 1u);
+    const keel::usize ldb = keel::max<keel::usize>(yRowDim, 1u);
 
     if (outBatchNd == 0) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         keel::Array<T> scratchX(scratch.allocator()), scratchY(scratch.allocator());
         const T *xp = xDirect ? static_cast<const T *>(x.rawData())
                               : (scratchX.resize(xPageStride),
-                                 materialisePage(scratchX.data(), x, 0u, xRowDim, xColDim, tx),
+                                 materialisePage(scratchX.data(), x, 0u, xRowDim, xColDim, TranspOp::None),
                                  scratchX.data());
         const T *yp = yDirect ? static_cast<const T *>(y.rawData())
                               : (scratchY.resize(yPageStride),
-                                 materialisePage(scratchY.data(), y, 0u, yRowDim, yColDim, ty),
+                                 materialisePage(scratchY.data(), y, 0u, yRowDim, yColDim, TranspOp::None),
                                  scratchY.data());
-        runPageMatmul<T>(xp, yp, zData, M, N, K);
+        runPageMatmulTrans<T>(xp, lda, tx, yp, ldb, ty, zData, M, N, K);
         return z;
     }
 
@@ -843,9 +899,10 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
     }
 
     const keel::usize perPageWork = M * N * K;
-    const bool innerAlreadyParallel = keel::IsSame<T, keel::f64> && N >= 32u && perPageWork >= 131072u;
+    const keel::usize elemScale = keel::IsSame<T, keel::c64> ? 4u : 1u;
+    const bool innerAlreadyParallel = (N >= 32u && perPageWork * elemScale >= 131072u);
     const bool useParallelPages = (batchN >= 2u)
-        && (batchN * perPageWork >= 16384u)
+        && (batchN * perPageWork * elemScale >= 8192u)
         && (batchN >= 8u || !innerAlreadyParallel);
 
     auto execPageRange = [&](keel::usize pStart, keel::usize pEnd, keel::Allocator *sAlloc) {
@@ -866,12 +923,13 @@ Value pagemtimesImpl(const Value &x, TranspOp tx, const Value &y, TranspOp ty, k
                 if (yBatch[i] != 1u) yOff += c * yBatchStride[i];
             }
             const T *xp = xDirect ? (xBase + xOff * xPageStride)
-                                  : (materialisePage(scratchX.data(), x, xOff, xRowDim, xColDim, tx),
+                                  : (materialisePage(scratchX.data(), x, xOff, xRowDim, xColDim, TranspOp::None),
                                      scratchX.data());
             const T *yp = yDirect ? (yBase + yOff * yPageStride)
-                                  : (materialisePage(scratchY.data(), y, yOff, yRowDim, yColDim, ty),
+                                  : (materialisePage(scratchY.data(), y, yOff, yRowDim, yColDim, TranspOp::None),
                                      scratchY.data());
-            runPageMatmul<T>(xp, yp, zData + pageIdx * zPageStride, M, N, K, useParallelPages);
+            runPageMatmulTrans<T>(xp, lda, tx, yp, ldb, ty,
+                                  zData + pageIdx * zPageStride, M, N, K, useParallelPages);
         }
     };
 

@@ -3,6 +3,7 @@
 // Page-wise linalg ops on 3-D arrays. All wrappers iterate over
 // pages and dispatch to the 2-D variant.
 
+#include <keel/atomic.h>
 #include <keel/core.h>
 #include <keel/algo.h>
 #include <keel/tuple.h>
@@ -22,6 +23,7 @@
 #include <numkit/linalg/solvers.hpp>          // linsolve / lsqminnorm
 #include "linalg_detail.hpp"             // shared argcheck cores
 #include <numkit/ops/la_solve.hpp>   // numkit::ops::la_solve
+#include <numkit/ops/parallel_for.hpp>
 
 // Compute-only TU: Value substrate + Error, no engine. The page* builtins
 // (CallContext wrappers) live in page_ops_reg.cpp.
@@ -102,13 +104,37 @@ Value pageinv(const Value &A, keel::Allocator *mr)
 
     Value Aw = detail::widenSingleToDouble(A, mr);
 
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> A_buf(m * n, scratch.allocator());
-    keel::Array<keel::f64> I_buf(n * n, scratch.allocator());
     const keel::f64 *src = Aw.doubleData();
     keel::f64 *dst = out.doubleDataMut();
     const keel::usize stride = m * n;
 
+    if (pages >= 2u && pages * m * n * n >= 8192u) {
+        keel::Atomic<keel::u8> singularFlag(0u);
+        numkit::detail::parallel_for(pages, keel::usize{1},
+            [&](keel::usize p0, keel::usize p1) {
+                keel::ArenaTemp wScratch = keel::get_scratch();
+                keel::Array<keel::f64> A_buf(m * n, wScratch.allocator());
+                keel::Array<keel::f64> I_buf(n * n, wScratch.allocator());
+                for (keel::usize p = p0; p < p1; ++p) {
+                    if (singularFlag.load(keel::MemoryOrder::Relaxed) != 0u) return;
+                    keel::copy(src + p * stride, src + (p + 1u) * stride, A_buf.begin());
+                    fillIdentity(I_buf.data(), n);
+                    if (!numkit::ops::la_solve(A_buf.data(), m, n, I_buf.data(), n,
+                                               dst + p * stride, wScratch.allocator())) {
+                        singularFlag.store(1u, keel::MemoryOrder::Relaxed);
+                        return;
+                    }
+                }
+            });
+        if (singularFlag.load(keel::MemoryOrder::Relaxed) != 0u)
+            throw Error("pageinv: page is singular",
+                        0, 0, "pageinv", "", "numkit:pageinv:singular");
+        return detail::narrowDoubleToSingleIf(out, wantSingle, mr);
+    }
+
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    keel::Array<keel::f64> A_buf(m * n, scratch.allocator());
+    keel::Array<keel::f64> I_buf(n * n, scratch.allocator());
     for (keel::usize p = 0; p < pages; ++p) {
         keel::copy(src + p * stride, src + (p + 1) * stride, A_buf.begin());
         fillIdentity(I_buf.data(), n);

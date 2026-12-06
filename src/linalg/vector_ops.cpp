@@ -8,7 +8,9 @@
 #include <keel/format.h>
 #include <keel/memory.h>
 #include <keel/complex.h>
+#include <keel/vmath.h>
 #include <numkit/linalg/vector_ops.hpp>
+#include <numkit/ops/parallel_for.hpp>
 
 // Compute-only TU: Value substrate + Error, no engine. The cross/dot/kron
 // builtins (CallContext wrappers) live in vector_ops_reg.cpp.
@@ -297,6 +299,22 @@ Value dot(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.type() == ValueType::COMPLEX || b.type() == ValueType::COMPLEX) {
         const bool aCx = (a.type() == ValueType::COMPLEX);
         const bool bCx = (b.type() == ValueType::COMPLEX);
+        if (aCx && bCx) {
+            const keel::c64 *pa = a.complexData();
+            const keel::c64 *pb = b.complexData();
+            // MATLAB dot(a, b) = sum(conj(a) .* b) == dot_conj(b, a)
+            if (isVector)
+                return Value::complexScalar(keel::vmath::dot_conj<keel::c64>(pb, pa, a.numel()), mr);
+            Value out = Value::matrixUninit(1, W, ValueType::COMPLEX, mr);
+            keel::c64 *od = out.complexDataMut();
+            const keel::usize thresh = (H * W >= 32768u && W >= 2u) ? 2u : (W + 1u);
+            numkit::detail::parallel_for(W, thresh,
+                [=](keel::usize j0, keel::usize j1) {
+                    for (keel::usize j = j0; j < j1; ++j)
+                        od[j] = keel::vmath::dot_conj<keel::c64>(pb + j * H, pa + j * H, H);
+                }, numkit::detail::kElementwiseMaxWorkers);
+            return out;
+        }
         auto getA = [&](keel::usize i) {
             return aCx ? a.complexData()[i] : keel::c64(a.elemAsDouble(i), 0.0);
         };
@@ -317,6 +335,22 @@ Value dot(const Value &a, const Value &b, keel::Allocator *mr)
                 s += keel::conj(getA(j * H + i)) * getB(j * H + i);
             od[j] = s;
         }
+        return out;
+    }
+
+    if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
+        const keel::f64 *pa = a.doubleData();
+        const keel::f64 *pb = b.doubleData();
+        if (isVector)
+            return Value::scalar(keel::vmath::dot<keel::f64>(pa, pb, a.numel()), mr);
+        Value out = Value::matrixUninit(1, W, ValueType::DOUBLE, mr);
+        keel::f64 *od = out.doubleDataMut();
+        const keel::usize thresh = (H * W >= 65536u && W >= 2u) ? 2u : (W + 1u);
+        numkit::detail::parallel_for(W, thresh,
+            [=](keel::usize j0, keel::usize j1) {
+                for (keel::usize j = j0; j < j1; ++j)
+                    od[j] = keel::vmath::dot<keel::f64>(pa + j * H, pb + j * H, H);
+            }, numkit::detail::kElementwiseMaxWorkers);
         return out;
     }
 

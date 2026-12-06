@@ -152,16 +152,20 @@ Value pageTransposeT(const Value &x, ValueType ty, bool conjugate, keel::Allocat
     const keel::usize pageInElems  = M * N;
     const keel::usize pageOutElems = N * M;
 
-    for (keel::usize p = 0; p < P; ++p) {
-        const T *sp = src + p * pageInElems;
-        T *dp       = dst + p * pageOutElems;
-        if constexpr (keel::IsSame<T, keel::c64>) {
-            detail::transposeComplex2D(sp, dp, M, N, conjugate);
-        } else {
-            (void)conjugate;
-            detail::transposeBytes2D(sp, dp, M, N, sizeof(T));
-        }
-    }
+    const keel::usize thresh = (P >= 2u && P * pageInElems >= 16384u) ? 1u : (P + 1u);
+    numkit::detail::parallel_for(P, thresh,
+        [=](keel::usize p0, keel::usize p1) {
+            for (keel::usize p = p0; p < p1; ++p) {
+                const T *sp = src + p * pageInElems;
+                T *dp       = dst + p * pageOutElems;
+                if constexpr (keel::IsSame<T, keel::c64>) {
+                    detail::transposeComplex2D(sp, dp, M, N, conjugate);
+                } else {
+                    (void)conjugate;
+                    detail::transposeBytes2D(sp, dp, M, N, sizeof(T));
+                }
+            }
+        });
     return out;
 }
 
