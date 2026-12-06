@@ -51,6 +51,8 @@ Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp 
     }
     Dims outD;
     validateBroadcastDimsOrThrow(a, b, outD, "line 332");
+    if (outD.numel() == 0u)
+        return createForDims(outD, ValueType::DOUBLE, p);
     const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
     if (cb.ndim <= 2) {
         keel::usize outR = 1u, outC = 1u;
@@ -168,6 +170,8 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
 
     Dims outD;
     validateBroadcastDimsOrThrow(a, b, outD, "line 454");
+    if (outD.numel() == 0u)
+        return createForDims(outD, outSingle ? ValueType::SINGLE : ValueType::DOUBLE, p);
     const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
     auto r = createForDimsUninit(outD, ValueType::COMPLEX, p);
     if (outSingle) r.setSingleComplex(true);
@@ -486,6 +490,8 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
             Value tb = applyExplicitTransposeIfNeeded(b, transB, p);
             return mtimesTransposed(ta, 0u, tb, 0u, p);
         }
+        if (a.isEmpty() || b.isEmpty())
+            return emptyArithResult(a, b, p);
         if (a.isComplex() || b.isComplex())
             return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Times,
                                      [](keel::c64 x, keel::c64 y) { return x * y; }, p);

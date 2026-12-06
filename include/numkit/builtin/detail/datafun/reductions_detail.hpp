@@ -266,6 +266,8 @@ allocMinMaxOutputs(const Value &x, keel::i32 redDim, ValueType outType, keel::Al
 inline keel::Tuple<Value, Value>
 emptyMinMaxResult(const Value &x, keel::i32 dimArg, ValueType outType, keel::Allocator *mr)
 {
+    if (outType == ValueType::EMPTY)
+        outType = ValueType::DOUBLE;
     const auto &d = x.dims();
     keel::i32 opDim = dimArg;
     if (opDim < 1) {

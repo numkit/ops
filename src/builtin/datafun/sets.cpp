@@ -1037,6 +1037,10 @@ Value histc(const Value &x, const Value &edges, keel::Allocator *mr)
     const keel::usize nE = edges.numel();
     const keel::f64 *e = edges.doubleData();
 
+    if (x.isEmpty()) {
+        return Value::matrix(nE, x.dims().cols(), ValueType::DOUBLE, mr);
+    }
+
     const keel::usize rows = keel::as<keel::usize>(x.dims().rows());
     const keel::usize cols = x.numel() == 0 ? 0 : x.numel() / keel::max<keel::usize>(rows, 1);
     const keel::f64 *p = x.doubleData();
@@ -1064,6 +1068,52 @@ Value histc(const Value &x, const Value &edges, keel::Allocator *mr)
             const keel::usize b = histcBin(p[c * H + i], e, nE);
             if (b != keel::Limits<keel::usize>::kMax) dst[c * nE + b] += 1.0;
         }
+    return r;
+}
+
+Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *mr)
+{
+    if (dim <= 0)
+        return histc(x, edges, mr);
+    validateEdges(edges, "histc");
+    const keel::usize nE = edges.numel();
+    const keel::f64 *e = edges.doubleData();
+
+    const keel::usize rows = x.dims().rows();
+    const keel::usize cols = x.dims().cols();
+    if (x.isEmpty()) {
+        if (dim == 2)
+            return Value::matrix(rows, nE, ValueType::DOUBLE, mr);
+        return Value::matrix(nE, cols, ValueType::DOUBLE, mr);
+    }
+
+    const keel::f64 *p = x.doubleData();
+    if (dim == 2) {
+        Value r = Value::matrix(rows, nE, ValueType::DOUBLE, mr);
+        keel::f64 *dst = r.doubleDataMut();
+        keel::fill(dst, dst + rows * nE, 0.0);
+        for (keel::usize c = 0u; c < cols; ++c) {
+            for (keel::usize rw = 0u; rw < rows; ++rw) {
+                const keel::usize b = histcBin(p[c * rows + rw], e, nE);
+                if (b != keel::Limits<keel::usize>::kMax)
+                    dst[b * rows + rw] += 1.0;
+            }
+        }
+        return r;
+    }
+
+    const keel::usize H = rows;
+    const keel::usize W = x.numel() / keel::max<keel::usize>(rows, 1u);
+    Value r = Value::matrix(nE, W, ValueType::DOUBLE, mr);
+    keel::f64 *dst = r.doubleDataMut();
+    keel::fill(dst, dst + nE * W, 0.0);
+    for (keel::usize c = 0u; c < W; ++c) {
+        for (keel::usize i = 0u; i < H; ++i) {
+            const keel::usize b = histcBin(p[c * H + i], e, nE);
+            if (b != keel::Limits<keel::usize>::kMax)
+                dst[c * nE + b] += 1.0;
+        }
+    }
     return r;
 }
 

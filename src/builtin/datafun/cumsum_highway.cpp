@@ -194,14 +194,38 @@ HWY_EXPORT(CumminScanLoopBody);
 
 void cumsumScan(const keel::f64 *src, keel::f64 *dst, keel::usize n)
 {
-    if (n == 0) return;
-    HWY_DYNAMIC_DISPATCH(CumsumScanLoop)(src, dst, n);
+    // Strict left-to-right IEEE-754 sequential scan: preserves monotonicity
+    // (`dst[i] >= dst[i - 1]` whenever `src[i] >= 0`), unlike Hillis-Steele
+    // SIMD reassociation which can invert 1 ULP on positive inputs and break
+    // downstream CDF / `histc` / `discretize` edge monotonicity.
+    keel::f64 s = 0.0;
+    keel::usize i = 0u;
+    for (; i + 4u <= n; i += 4u) {
+        s += src[i + 0u]; dst[i + 0u] = s;
+        s += src[i + 1u]; dst[i + 1u] = s;
+        s += src[i + 2u]; dst[i + 2u] = s;
+        s += src[i + 3u]; dst[i + 3u] = s;
+    }
+    for (; i < n; ++i) {
+        s += src[i];
+        dst[i] = s;
+    }
 }
 
 void cumprodScan(const keel::f64 *src, keel::f64 *dst, keel::usize n)
 {
-    if (n == 0) return;
-    HWY_DYNAMIC_DISPATCH(CumprodScanLoop)(src, dst, n);
+    keel::f64 s = 1.0;
+    keel::usize i = 0u;
+    for (; i + 4u <= n; i += 4u) {
+        s *= src[i + 0u]; dst[i + 0u] = s;
+        s *= src[i + 1u]; dst[i + 1u] = s;
+        s *= src[i + 2u]; dst[i + 2u] = s;
+        s *= src[i + 3u]; dst[i + 3u] = s;
+    }
+    for (; i < n; ++i) {
+        s *= src[i];
+        dst[i] = s;
+    }
 }
 
 namespace {

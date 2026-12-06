@@ -367,4 +367,275 @@ MatchpairsResult matchpairs(const Value &C, keel::f64 cU, keel::StringRef mode,
     return result;
 }
 
+AssignmentOptimalResult assignmentoptimal(const Value &distMatrix, keel::Allocator *mr)
+{
+    if (distMatrix.isComplex())
+        throw Error("assignmentoptimal: complex Cost not supported",
+                     0, 0, "assignmentoptimal", "", "numkit:assignmentoptimal:complex");
+    if (distMatrix.dims().ndim() > 2)
+        throw Error("assignmentoptimal: cost matrix must be 2-D",
+                     0, 0, "assignmentoptimal", "", "numkit:assignmentoptimal:ndims");
+
+    const keel::usize nOfRows = distMatrix.dims().rows();
+    const keel::usize nOfColumns = distMatrix.dims().cols();
+    AssignmentOptimalResult out;
+    out.assignment = Value::matrix(nOfRows, 1, ValueType::DOUBLE, mr);
+    out.cost = Value::scalar(0.0, mr);
+    if (nOfRows == 0u || nOfColumns == 0u)
+        return out;
+
+    keel::f64 *assignment = out.assignment.doubleDataMut();
+    keel::mem_zero(assignment, nOfRows * sizeof(keel::f64));
+
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    auto origArr = toDoubleArray(distMatrix, scratch.allocator());
+    const keel::f64 *distMatrixIn = origArr.data();
+    const keel::usize nOfElements = nOfRows * nOfColumns;
+
+    keel::Array<keel::f64> work(nOfElements, scratch.allocator());
+    keel::f64 *dm = work.data();
+
+    keel::f64 maxFiniteValue = -1.0;
+    bool infiniteValueFound = false;
+    bool nanFound = false;
+    for (keel::usize k = 0u; k < nOfElements; ++k) {
+        const keel::f64 v = distMatrixIn[k];
+        if (keel::is_finite(v)) {
+            if (v < 0.0)
+                throw Error("All matrix elements have to be non-negative.",
+                             0, 0, "assignmentoptimal", "", "numkit:assignmentoptimal:negativeCost");
+            if (v > maxFiniteValue)
+                maxFiniteValue = v;
+        } else if (keel::is_nan(v)) {
+            nanFound = true;
+            infiniteValueFound = true;
+        } else {
+            infiniteValueFound = true;
+        }
+        dm[k] = v;
+    }
+
+    if (nanFound || (infiniteValueFound && maxFiniteValue < 0.0))
+        return out;
+
+    if (infiniteValueFound) {
+        const keel::f64 infValue = (maxFiniteValue > 0.0)
+            ? (10.0 * maxFiniteValue * keel::as<keel::f64>(nOfElements))
+            : 10.0;
+        for (keel::usize k = 0u; k < nOfElements; ++k) {
+            if (keel::is_inf(dm[k]))
+                dm[k] = infValue;
+        }
+    }
+
+    keel::Array<keel::u8> coveredColumns(nOfColumns, keel::u8{0}, scratch.allocator());
+    keel::Array<keel::u8> coveredRows(nOfRows, keel::u8{0}, scratch.allocator());
+    keel::Array<keel::u8> starMatrix(nOfElements, keel::u8{0}, scratch.allocator());
+    keel::Array<keel::u8> primeMatrix(nOfElements, keel::u8{0}, scratch.allocator());
+    keel::Array<keel::u8> newStarMatrix(nOfElements, keel::u8{0}, scratch.allocator());
+
+    keel::u8 *covCols = coveredColumns.data();
+    keel::u8 *covRows = coveredRows.data();
+    keel::u8 *stars = starMatrix.data();
+    keel::u8 *primes = primeMatrix.data();
+    keel::u8 *newStars = newStarMatrix.data();
+
+    const keel::usize minDim = keel::min(nOfRows, nOfColumns);
+    if (nOfRows <= nOfColumns) {
+        for (keel::usize row = 0u; row < nOfRows; ++row) {
+            keel::f64 minValue = dm[row];
+            for (keel::usize col = 1u; col < nOfColumns; ++col) {
+                const keel::f64 v = dm[row + nOfRows * col];
+                if (v < minValue)
+                    minValue = v;
+            }
+            for (keel::usize col = 0u; col < nOfColumns; ++col)
+                dm[row + nOfRows * col] -= minValue;
+        }
+        for (keel::usize row = 0u; row < nOfRows; ++row) {
+            for (keel::usize col = 0u; col < nOfColumns; ++col) {
+                if (dm[row + nOfRows * col] == 0.0 && covCols[col] == 0u) {
+                    stars[row + nOfRows * col] = 1u;
+                    covCols[col] = 1u;
+                    break;
+                }
+            }
+        }
+    } else {
+        for (keel::usize col = 0u; col < nOfColumns; ++col) {
+            keel::f64 *colPtr = dm + nOfRows * col;
+            keel::f64 minValue = colPtr[0];
+            for (keel::usize row = 1u; row < nOfRows; ++row) {
+                if (colPtr[row] < minValue)
+                    minValue = colPtr[row];
+            }
+            for (keel::usize row = 0u; row < nOfRows; ++row)
+                colPtr[row] -= minValue;
+        }
+        for (keel::usize col = 0u; col < nOfColumns; ++col) {
+            for (keel::usize row = 0u; row < nOfRows; ++row) {
+                if (dm[row + nOfRows * col] == 0.0 && covRows[row] == 0u) {
+                    stars[row + nOfRows * col] = 1u;
+                    covCols[col] = 1u;
+                    covRows[row] = 1u;
+                    break;
+                }
+            }
+        }
+        keel::mem_zero(covRows, nOfRows * sizeof(keel::u8));
+    }
+
+    enum class Step : keel::u8 { Step2a, Step2b, Step3, Step4, Step5, Done };
+    Step step = Step::Step2b;
+    keel::usize step4Row = 0u;
+    keel::usize step4Col = 0u;
+
+    while (step != Step::Done) {
+        switch (step) {
+        case Step::Step2a: {
+            for (keel::usize col = 0u; col < nOfColumns; ++col) {
+                const keel::u8 *colStars = stars + nOfRows * col;
+                for (keel::usize row = 0u; row < nOfRows; ++row) {
+                    if (colStars[row] != 0u) {
+                        covCols[col] = 1u;
+                        break;
+                    }
+                }
+            }
+            step = Step::Step2b;
+            break;
+        }
+        case Step::Step2b: {
+            keel::usize nCovered = 0u;
+            for (keel::usize col = 0u; col < nOfColumns; ++col)
+                nCovered += keel::as<keel::usize>(covCols[col] != 0u);
+            if (nCovered == minDim) {
+                for (keel::usize row = 0u; row < nOfRows; ++row) {
+                    for (keel::usize col = 0u; col < nOfColumns; ++col) {
+                        if (stars[row + nOfRows * col] != 0u) {
+                            assignment[row] = keel::as<keel::f64>(col + 1u);
+                            break;
+                        }
+                    }
+                }
+                step = Step::Done;
+            } else {
+                step = Step::Step3;
+            }
+            break;
+        }
+        case Step::Step3: {
+            bool transitionedTo4 = false;
+            bool zerosFound = true;
+            while (zerosFound && !transitionedTo4) {
+                zerosFound = false;
+                for (keel::usize col = 0u; col < nOfColumns && !transitionedTo4; ++col) {
+                    if (covCols[col] != 0u)
+                        continue;
+                    for (keel::usize row = 0u; row < nOfRows; ++row) {
+                        if (covRows[row] == 0u && dm[row + nOfRows * col] == 0.0) {
+                            primes[row + nOfRows * col] = 1u;
+                            keel::usize starCol = 0u;
+                            for (; starCol < nOfColumns; ++starCol) {
+                                if (stars[row + nOfRows * starCol] != 0u)
+                                    break;
+                            }
+                            if (starCol == nOfColumns) {
+                                step4Row = row;
+                                step4Col = col;
+                                step = Step::Step4;
+                                transitionedTo4 = true;
+                                break;
+                            }
+                            covRows[row] = 1u;
+                            covCols[starCol] = 0u;
+                            zerosFound = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!transitionedTo4)
+                step = Step::Step5;
+            break;
+        }
+        case Step::Step4: {
+            keel::mem_copy(newStars, stars, nOfElements * sizeof(keel::u8));
+            newStars[step4Row + nOfRows * step4Col] = 1u;
+            keel::usize starCol = step4Col;
+            keel::usize starRow = 0u;
+            for (; starRow < nOfRows; ++starRow) {
+                if (stars[starRow + nOfRows * starCol] != 0u)
+                    break;
+            }
+            while (starRow < nOfRows) {
+                newStars[starRow + nOfRows * starCol] = 0u;
+                const keel::usize primeRow = starRow;
+                keel::usize primeCol = 0u;
+                for (; primeCol < nOfColumns; ++primeCol) {
+                    if (primes[primeRow + nOfRows * primeCol] != 0u)
+                        break;
+                }
+                newStars[primeRow + nOfRows * primeCol] = 1u;
+                starCol = primeCol;
+                for (starRow = 0u; starRow < nOfRows; ++starRow) {
+                    if (stars[starRow + nOfRows * starCol] != 0u)
+                        break;
+                }
+            }
+            keel::mem_zero(primes, nOfElements * sizeof(keel::u8));
+            keel::mem_copy(stars, newStars, nOfElements * sizeof(keel::u8));
+            keel::mem_zero(covRows, nOfRows * sizeof(keel::u8));
+            step = Step::Step2a;
+            break;
+        }
+        case Step::Step5: {
+            keel::f64 h = keel::Limits<keel::f64>::infinity();
+            for (keel::usize row = 0u; row < nOfRows; ++row) {
+                if (covRows[row] != 0u)
+                    continue;
+                for (keel::usize col = 0u; col < nOfColumns; ++col) {
+                    if (covCols[col] == 0u) {
+                        const keel::f64 v = dm[row + nOfRows * col];
+                        if (v < h)
+                            h = v;
+                    }
+                }
+            }
+            for (keel::usize row = 0u; row < nOfRows; ++row) {
+                if (covRows[row] != 0u) {
+                    for (keel::usize col = 0u; col < nOfColumns; ++col)
+                        dm[row + nOfRows * col] += h;
+                }
+            }
+            for (keel::usize col = 0u; col < nOfColumns; ++col) {
+                if (covCols[col] == 0u) {
+                    for (keel::usize row = 0u; row < nOfRows; ++row)
+                        dm[row + nOfRows * col] -= h;
+                }
+            }
+            step = Step::Step3;
+            break;
+        }
+        case Step::Done:
+            break;
+        }
+    }
+
+    keel::f64 totalCost = 0.0;
+    for (keel::usize row = 0u; row < nOfRows; ++row) {
+        if (assignment[row] >= 1.0) {
+            const keel::usize col = keel::as<keel::usize>(assignment[row]) - 1u;
+            const keel::f64 v = distMatrixIn[row + nOfRows * col];
+            if (keel::is_finite(v)) {
+                totalCost += v;
+            } else {
+                assignment[row] = 0.0;
+            }
+        }
+    }
+    out.cost = Value::scalar(totalCost, mr);
+    return out;
+}
+
 } // namespace numkit::builtin

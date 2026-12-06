@@ -367,6 +367,14 @@ Value discretize(const Value &x, const Value &edges, keel::Allocator *mr = nullp
 /// @return Bin counts array.
 Value histc(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
 
+/// @brief Histogram count of data into bins along dimension (`histc(x, edges, dim)`).
+/// @param x Data array.
+/// @param edges Bin edges vector.
+/// @param dim Operating dimension (`1`-based).
+/// @param mr Memory resource.
+/// @return Bin counts array.
+Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *mr = nullptr);
+
 /// @brief Computes histogram bin counts (`histcounts(x, edges)`).
 /// @param x Data array.
 /// @param edges Bin edges vector.

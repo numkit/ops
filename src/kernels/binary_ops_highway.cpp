@@ -291,6 +291,8 @@ void BroadcastDoubleKernel(detail::DoubleBinOp op,
                            const keel::f64 *HWY_RESTRICT b, keel::usize br, keel::usize bc,
                            keel::f64 *HWY_RESTRICT out, keel::usize outR, keel::usize outC)
 {
+    if (outR == 0u || outC == 0u)
+        return;
     switch (op) {
     case detail::DoubleBinOp::Plus:
         BroadcastDoubleImpl<OpPlus>(a, ar, ac, b, br, bc, out, outR, outC);

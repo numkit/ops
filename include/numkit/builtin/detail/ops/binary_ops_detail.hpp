@@ -318,6 +318,11 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
 [[maybe_unused]] Value compareImpl(Cmp c, const Value &a, const Value &b,
                                    keel::Allocator *mr = nullptr)
 {
+    if (a.type() == ValueType::EMPTY || b.type() == ValueType::EMPTY) {
+        const Value &aa = (a.type() == ValueType::EMPTY) ? Value::Empty : a;
+        const Value &bb = (b.type() == ValueType::EMPTY) ? Value::Empty : b;
+        return compareImpl(c, aa, bb, mr);
+    }
     if (a.isString() || b.isString()) {
         auto toStr = [mr](const Value &v) -> keel::String {
             if (v.isString() || v.isChar())
@@ -636,16 +641,31 @@ Value logicalBinary(const char *opName, Op op,
             dst[i] = op(static_cast<bool>(aa[i]), bv) ? 1 : 0;
         return r;
     }
-    if (a.numel() != b.numel())
+    if (a.dims() == b.dims()) {
+        auto aa = toBoolArray(a, scratch.allocator());
+        auto bb = toBoolArray(b, scratch.allocator());
+        auto r = createLike(a, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0; i < aa.size(); ++i)
+            dst[i] = op(static_cast<bool>(aa[i]), static_cast<bool>(bb[i])) ? 1 : 0;
+        return r;
+    }
+    Dims outD;
+    if (!broadcastDimsND(a.dims(), b.dims(), outD))
         throw Error(keel::format("Matrix dimensions must agree for {}. a=[{}x{}], b=[{}x{}]",
                                  opName, a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
                     0, 0, opName, "", "numkit:binary_ops:dimMismatch");
+    auto r = ops::createForDims(outD, ValueType::LOGICAL, mr);
+    if (outD.numel() == 0u)
+        return r;
     auto aa = toBoolArray(a, scratch.allocator());
     auto bb = toBoolArray(b, scratch.allocator());
-    auto r = createLike(a, ValueType::LOGICAL, mr);
-    keel::u8 *dst = r.logicalDataMut();
-    for (keel::usize i = 0; i < aa.size(); ++i)
-        dst[i] = op(static_cast<bool>(aa[i]), static_cast<bool>(bb[i])) ? 1 : 0;
+    runCoalescedBroadcast(aa.data(), a.dims(),
+                          bb.data(), b.dims(),
+                          r.logicalDataMut(), outD,
+                          [&op](keel::u8 x, keel::u8 y) -> keel::u8 {
+                              return op(x != 0u, y != 0u) ? 1u : 0u;
+                          });
     return r;
 }
 

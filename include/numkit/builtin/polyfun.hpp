@@ -412,6 +412,12 @@ struct MatchpairsResult {
     Value uC;  ///< Unmatched column indices
 };
 
+/// @brief Result of rectangular optimal assignment (`assignmentoptimal`).
+struct AssignmentOptimalResult {
+    Value assignment; ///< `[rows x 1]` 1-based column indices (`0` if unassigned)
+    Value cost;       ///< Scalar total finite assignment cost
+};
+
 /// @brief Result of 2-D polygon inclusion test (`inpolygon`).
 struct InpolygonResult {
     Value in;  ///< Logical array of points inside polygon
@@ -475,6 +481,12 @@ PolyxpolyResult polyxpoly(const Value &x1, const Value &y1, const Value &x2, con
 /// @param mr Memory resource.
 /// @return Matchpairs result containing matched indices and unmatched rows/cols.
 MatchpairsResult matchpairs(const Value &C, keel::f64 cU, keel::StringRef mode = "min", keel::Allocator *mr = nullptr);
+
+/// @brief Solves rectangular Munkres min-cost assignment (`[assignment, cost] = assignmentoptimal(distMatrix)`).
+/// @param distMatrix 2-D non-negative cost matrix (`+Inf` forbids an edge).
+/// @param mr Memory resource.
+/// @return Assignment vector (`[rows x 1]`, 1-based, `0` for unassigned) and scalar cost.
+AssignmentOptimalResult assignmentoptimal(const Value &distMatrix, keel::Allocator *mr = nullptr);
 
 /// @brief Computes boundary / alpha-shape around 2-D point cloud (`boundary(x, y, shrink)`).
 /// @param x Point x-coordinates.

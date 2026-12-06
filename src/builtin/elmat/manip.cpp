@@ -15,6 +15,8 @@
 #include <keel/complex.h>
 #include <numkit/builtin/elmat.hpp>
 #include <numkit/builtin/ops.hpp>
+#include <numkit/builtin/datafun.hpp>
+#include <numkit/builtin/elfun.hpp>
 
 #include <numkit/value/value.hpp>
 #include <numkit/value/shape_ops.hpp>
@@ -1164,6 +1166,13 @@ Value bsxfun(keel::StringRef op, const Value &a, const Value &b, keel::Allocator
     if (op == "ge" || op == "@ge") return ge(a, b, mr);
     if (op == "and" || op == "@and") return logical_and(a, b, mr);
     if (op == "or" || op == "@or") return logical_or(a, b, mr);
+    if (op == "xor" || op == "@xor") return logical_xor(a, b, mr);
+    if (op == "max" || op == "@max") return max(a, b, mr);
+    if (op == "min" || op == "@min") return min(a, b, mr);
+    if (op == "atan2" || op == "@atan2") return atan2(a, b, mr);
+    if (op == "hypot" || op == "@hypot") return hypot(a, b, mr);
+    if (op == "mod" || op == "@mod") return mod(a, b, mr);
+    if (op == "rem" || op == "@rem") return rem(a, b, mr);
     throw Error(keel::format("bsxfun: unsupported function '{}'", op), 0, 0, "bsxfun", "", "numkit:bsxfun:unsupported");
 }
 
