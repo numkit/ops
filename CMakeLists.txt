@@ -404,6 +404,7 @@ if(NUMKIT_WITH_SIMD)
         src/fused/fused_sq_highway.cpp
         src/fused/fused_complex_dot_highway.cpp
         src/fused/fused_soft_threshold_highway.cpp
+        src/fused/fused_stage3_highway.cpp
     )
 else()
     list(APPEND NUMKIT_OPS_SOURCES

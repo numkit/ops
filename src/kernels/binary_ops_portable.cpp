@@ -6,6 +6,7 @@
 
 #include <keel/core.h>
 #include <numkit/ops/binary_ops.hpp>
+#include <numkit/ops/parallel_for.hpp>
 
 
 namespace numkit::ops::detail {
@@ -75,20 +76,32 @@ void broadcastDoubleLoop(DoubleBinOp op,
                          const keel::f64 *b, keel::usize br, keel::usize bc,
                          keel::f64 *out, keel::usize outR, keel::usize outC)
 {
-    switch (op) {
-    case DoubleBinOp::Plus:
-        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x + y; }, a, ar, ac, b, br, bc, out, outR, outC);
-        break;
-    case DoubleBinOp::Minus:
-        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x - y; }, a, ar, ac, b, br, bc, out, outR, outC);
-        break;
-    case DoubleBinOp::Times:
-        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x * y; }, a, ar, ac, b, br, bc, out, outR, outC);
-        break;
-    case DoubleBinOp::Rdivide:
-        broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x / y; }, a, ar, ac, b, br, bc, out, outR, outC);
-        break;
-    }
+    const keel::usize total = outR * outC;
+    if (total == 0) return;
+    auto runChunk = [=](keel::usize c0, keel::usize c1) {
+        const keel::usize lenC = c1 - c0;
+        const keel::f64 *aSub = (ac == 1u) ? a : (a + c0 * ar);
+        const keel::usize acSub = (ac == 1u) ? 1u : lenC;
+        const keel::f64 *bSub = (bc == 1u) ? b : (b + c0 * br);
+        const keel::usize bcSub = (bc == 1u) ? 1u : lenC;
+        keel::f64 *oSub = out + c0 * outR;
+        switch (op) {
+        case DoubleBinOp::Plus:
+            broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x + y; }, aSub, ar, acSub, bSub, br, bcSub, oSub, outR, lenC);
+            break;
+        case DoubleBinOp::Minus:
+            broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x - y; }, aSub, ar, acSub, bSub, br, bcSub, oSub, outR, lenC);
+            break;
+        case DoubleBinOp::Times:
+            broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x * y; }, aSub, ar, acSub, bSub, br, bcSub, oSub, outR, lenC);
+            break;
+        case DoubleBinOp::Rdivide:
+            broadcastDoublePortable([](keel::f64 x, keel::f64 y) { return x / y; }, aSub, ar, acSub, bSub, br, bcSub, oSub, outR, lenC);
+            break;
+        }
+    };
+    const keel::usize thresh = (total >= numkit::detail::kCheapElementwiseThreshold && outC >= 6u) ? 2u : (outC + 1u);
+    numkit::detail::parallel_for(outC, thresh, runChunk, numkit::detail::kElementwiseMaxWorkers);
 }
 
 bool complexPlusLoop(const keel::c64 *a, const keel::c64 *b, keel::c64 *out, keel::usize n)

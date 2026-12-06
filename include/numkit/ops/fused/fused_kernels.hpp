@@ -273,6 +273,53 @@ void fusedRealDotConjDim2(const keel::c64 *a, const keel::c64 *b, keel::f64 *out
 void fusedRealDotDim1(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
                       keel::usize R, keel::usize C);
 
+// ---- Stage 3 general-purpose 2D reduction, broadcast blend, & cast fusions --
+// Exact IEEE Mul+Add (no FMA) so results match per-op `sum(A .* B, dim)` and
+// `sum((A.^2) .* B, dim)` bit-for-bit.
+void fusedMulSumDim1(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                     keel::usize R, keel::usize C);
+void fusedMulSumDim2(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                     keel::usize R, keel::usize C);
+void fusedSqMulSumDim1(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                       keel::usize R, keel::usize C);
+void fusedSqMulSumDim2(const keel::f64 *a, const keel::f64 *b, keel::f64 *out,
+                       keel::usize R, keel::usize C);
+
+// out[i] = clamp(x[i] / y[i] + shift, lo, hi) * scale  (minOuter selects min(hi, max(lo, .))).
+void fusedRatioShiftClampScale(const keel::f64 *x, const keel::f64 *y,
+                               keel::f64 shift, keel::f64 lo, keel::f64 hi,
+                               keel::f64 scale, bool minOuter,
+                               keel::f64 *out, keel::usize n);
+
+// out[i] = (c - x[i]) * mul   — reversed shift-scale `(c - x) .* s` / `s .* (c - x)`.
+void fusedRevShiftScaleMul(const keel::f64 *x, keel::f64 c, keel::f64 mul,
+                           keel::f64 *out, keel::usize n);
+
+// General 2D broadcast-compatible linear blend (with optional elementwise divisor `den`):
+//   out = (x .* w1 + sign2 * (y .* w2))          when den == nullptr
+//   out = (x .* w1 + sign2 * (y .* w2)) ./ den   when den != nullptr
+// Each operand may have shape (outR, outC), (outR, 1), (1, outC), or (1, 1).
+void fusedBlend2D(const keel::f64 *x,   keel::usize xr,  keel::usize xc,
+                  const keel::f64 *w1,  keel::usize w1r, keel::usize w1c,
+                  const keel::f64 *y,   keel::usize yr,  keel::usize yc,
+                  const keel::f64 *w2,  keel::usize w2r, keel::usize w2c,
+                  const keel::f64 *den, keel::usize dr,  keel::usize dc,
+                  keel::f64 sign2, keel::f64 *out, keel::usize outR, keel::usize outC);
+
+// Direct narrowing casts without allocating intermediate 8B/elem DOUBLE buffers:
+//   fusedAffineToUInt8:         out[i] = uint8(scale * x[i] + offset)
+//   fusedRevShiftScaleToUInt8:  out[i] = uint8((c - x[i]) * mul)
+//   fusedAffineFloorToUInt16:   out[i] = uint16(floor(scale * x[i] + offset))
+//   fusedClampFloorToUInt16:    out[i] = uint16(floor(clamp(x[i], lo, hi)))
+void fusedAffineToUInt8(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
+                        keel::u8 *out, keel::usize n);
+void fusedRevShiftScaleToUInt8(const keel::f64 *x, keel::f64 c, keel::f64 mul,
+                               keel::u8 *out, keel::usize n);
+void fusedAffineFloorToUInt16(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
+                              keel::u16 *out, keel::usize n);
+void fusedClampFloorToUInt16(const keel::f64 *x, keel::f64 lo, keel::f64 hi,
+                             bool minOuter, keel::u16 *out, keel::usize n);
+
 // ---- shared scalar bodies (small-N gate ↔ portable fallback) -----------
 // Internal — NOT part of the fusion API (declared alongside the kernels, in
 // numkit::ops rather than ::detail, because the public fused kernels live here
