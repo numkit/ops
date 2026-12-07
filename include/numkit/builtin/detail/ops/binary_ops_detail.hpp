@@ -196,24 +196,10 @@ void singularSquareSolve(T *A_lu, keel::usize n, T *B_work, keel::usize nrhs, T 
     keel::ArenaTemp arena = keel::get_scratch(mr);
 
     if (A.isComplex() || B.isComplex()) {
-        const keel::c64 *A_ptr = nullptr;
-        const keel::c64 *B_ptr = nullptr;
-        keel::Array<keel::c64> A_buf(0, arena.allocator());
-        keel::Array<keel::c64> B_buf(0, arena.allocator());
-        if (A.isComplex()) {
-            A_ptr = A.complexData();
-        } else {
-            A_buf.resize(m * n);
-            for (keel::usize i = 0; i < m * n; ++i) A_buf[i] = keel::c64(A.elemAsDouble(i), 0.0);
-            A_ptr = A_buf.data();
-        }
-        if (B.isComplex()) {
-            B_ptr = B.complexData();
-        } else {
-            B_buf.resize(m * k);
-            for (keel::usize i = 0; i < m * k; ++i) B_buf[i] = keel::c64(B.elemAsDouble(i), 0.0);
-            B_ptr = B_buf.data();
-        }
+        auto Av = A.viewComplex(arena);
+        auto Bv = B.viewComplex(arena);
+        const keel::c64 *A_ptr = Av.data();
+        const keel::c64 *B_ptr = Bv.data();
         Value X = Value::complexMatrixUninit(n, k, mr);
         if (!numkit::ops::la_solve(A_ptr, m, n, B_ptr, k, X.complexDataMut(), arena.allocator())) {
             if (m == n) {
@@ -359,43 +345,38 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
             }
             return false;
         };
-        auto getC = [](const Value &v, keel::usize i) -> keel::c64 {
-            if (v.isComplex())
-                return v.complexData()[i];
-            return keel::c64(v.type() == ValueType::LOGICAL
-                                ? keel::as<keel::f64>(v.logicalData()[i])
-                                : v.elemAsDouble(i),
-                           0.0);
-        };
         if (a.isScalar() && b.isScalar()) {
-            keel::c64 ca = a.isComplex() ? a.toComplex() : keel::c64(a.toScalar(), 0.0);
-            keel::c64 cb = b.isComplex() ? b.toComplex() : keel::c64(b.toScalar(), 0.0);
-            return Value::logicalScalar(cmpC(ca, cb), mr);
+            return Value::logicalScalar(cmpC(a.elemAsComplex(0), b.elemAsComplex(0)), mr);
         }
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
         if (a.isScalar()) {
-            keel::c64 ca = a.isComplex() ? a.toComplex() : keel::c64(a.toScalar(), 0.0);
+            const keel::c64 ca = a.elemAsComplex(0);
+            auto bv = b.viewComplex(scratch);
             auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
             keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < b.numel(); ++i)
-                dst[i] = cmpC(ca, getC(b, i)) ? 1 : 0;
+                dst[i] = cmpC(ca, bv[i]) ? 1 : 0;
             return r;
         }
         if (b.isScalar()) {
-            keel::c64 cb = b.isComplex() ? b.toComplex() : keel::c64(b.toScalar(), 0.0);
+            const keel::c64 cb = b.elemAsComplex(0);
+            auto av = a.viewComplex(scratch);
             auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
             keel::u8 *dst = r.logicalDataMut();
             for (keel::usize i = 0; i < a.numel(); ++i)
-                dst[i] = cmpC(getC(a, i), cb) ? 1 : 0;
+                dst[i] = cmpC(av[i], cb) ? 1 : 0;
             return r;
         }
         if (a.dims() != b.dims())
             throw Error(keel::format("Matrix dimensions must agree for comparison. a=[{}x{}], b=[{}x{}]",
                                      a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
                         0, 0, "compareImpl", "", "numkit:compare:dimMismatch");
+        auto av = a.viewComplex(scratch);
+        auto bv = b.viewComplex(scratch);
         auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
         keel::u8 *dst = r.logicalDataMut();
         for (keel::usize i = 0; i < a.numel(); ++i)
-            dst[i] = cmpC(getC(a, i), getC(b, i)) ? 1 : 0;
+            dst[i] = cmpC(av[i], bv[i]) ? 1 : 0;
         return r;
     }
 
@@ -839,7 +820,7 @@ inline T readElemAsT(const Value &src, keel::usize i, bool typeMatches)
 {
     if constexpr (keel::IsSame<T, keel::c64>) {
         if (typeMatches) return src.complexData()[i];
-        return keel::c64(src.elemAsDouble(i), 0.0);
+        return src.elemAsComplex(i);
     } else {
         if (typeMatches) return static_cast<const T *>(src.rawData())[i];
         return static_cast<T>(src.elemAsDouble(i));

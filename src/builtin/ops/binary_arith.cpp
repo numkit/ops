@@ -207,7 +207,7 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
                         for (keel::usize i = s; i < e; ++i) dst[i] = keel::c64(keel::as<keel::f64>(src[i]), 0.0);
                     }, numkit::detail::kElementwiseMaxWorkers);
             } else {
-                for (keel::usize i = 0; i < n; ++i) dst[i] = keel::c64(v.elemAsDouble(i), 0.0);
+                v.copyAsComplex({dst, n});
             }
             return dst;
         };

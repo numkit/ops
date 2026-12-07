@@ -164,8 +164,7 @@ Value complex(const Value &re, keel::Allocator *mr)
             numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
-    for (keel::usize i = 0; i < n; ++i)
-        dst[i] = keel::c64(re.elemAsDouble(i), 0.0);
+    re.copyAsComplex({dst, n});
     return r;
 }
 

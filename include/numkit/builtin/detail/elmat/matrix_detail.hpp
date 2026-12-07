@@ -320,7 +320,7 @@ inline T readElemAsT(const Value &src, keel::usize i, bool typeMatches)
 {
     if constexpr (keel::IsSame<T, keel::c64>) {
         if (typeMatches) return src.complexData()[i];
-        return keel::c64(src.elemAsDouble(i), 0.0);
+        return src.elemAsComplex(i);
     } else {
         if (typeMatches) return static_cast<const T *>(src.rawData())[i];
         return static_cast<T>(src.elemAsDouble(i));

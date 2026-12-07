@@ -348,8 +348,7 @@ uniqueRowsWithIndices(const Value &x, bool stable, bool last,
 
 inline keel::c64 elemAsComplex(const Value &v, keel::usize k)
 {
-    return (v.type() == ValueType::COMPLEX) ? v.complexData()[k]
-                                            : keel::c64(v.elemAsDouble(k), 0.0);
+    return v.elemAsComplex(k);
 }
 
 keel::Pair<Value, Value>

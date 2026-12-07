@@ -495,11 +495,8 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
     if (a.isEmpty() || b.isEmpty())
         return finalize(emptyResultForBinary(a, b, ValueType::COMPLEX, mr), false);
 
-    auto readCxElem = [](const Value &v, keel::usize idx) noexcept -> keel::c64 {
-        if (v.isComplex()) return v.complexData()[idx];
-        if (v.type() == ValueType::DOUBLE) return keel::c64(v.doubleData()[idx], 0.0);
-        if (v.type() == ValueType::SINGLE) return keel::c64(keel::as<keel::f64>(v.singleData()[idx]), 0.0);
-        return keel::c64(v.elemAsDouble(idx), 0.0);
+    auto readCxElem = [](const Value &v, keel::usize idx) -> keel::c64 {
+        return v.elemAsComplex(idx);
     };
 
     if (a.isScalar() && b.isScalar()) {

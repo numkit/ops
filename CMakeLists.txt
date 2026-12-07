@@ -162,7 +162,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        e32791106d8f7a14256d7881a833d16024d65164
+        GIT_TAG        2598e00fab064562a31d0b5130c1c946cded181f
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()

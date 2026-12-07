@@ -223,15 +223,9 @@ Value toeplitz(const Value &cV, const Value &rV, keel::Allocator *mr)
     // triangle, T(i,j) = conj(c(i-j)) for i>j, c(j-i) otherwise).
     if (anyCplx) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
-        keel::Array<keel::c64> c(m, scratch.allocator());
-        for (keel::usize k = 0; k < m; ++k)
-            c[k] = cV.isComplex() ? cV.complexData()[k]
-                                  : keel::c64(cV.elemAsDouble(k), 0.0);
-        keel::Array<keel::c64> r(n, scratch.allocator());
-        if (!single1)
-            for (keel::usize k = 0; k < n; ++k)
-                r[k] = rV.isComplex() ? rV.complexData()[k]
-                                      : keel::c64(rV.elemAsDouble(k), 0.0);
+        auto c = cV.viewComplex(scratch);
+        keel::ArrayRef<keel::c64> r{};
+        if (!single1) r = rV.viewComplex(scratch);
         auto M = Value::matrix(m, n, ValueType::COMPLEX, mr);
         keel::c64 *dst = M.complexDataMut();
         for (keel::usize j = 0; j < n; ++j)
@@ -287,15 +281,15 @@ Value hankel(const Value &cV, const Value &rV, keel::Allocator *mr)
     // Single-arg: r is all zeros (anti-triangular Hankel).
     if (anyCplx) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
-        keel::Array<keel::c64> c(m, scratch.allocator());
-        for (keel::usize k = 0; k < m; ++k)
-            c[k] = cV.isComplex() ? cV.complexData()[k]
-                                  : keel::c64(cV.elemAsDouble(k), 0.0);
-        keel::Array<keel::c64> r(n, scratch.allocator());
-        for (keel::usize k = 0; k < n; ++k)
-            r[k] = (!single1 && rV.isComplex()) ? rV.complexData()[k]
-                 : (!single1)                   ? keel::c64(rV.elemAsDouble(k), 0.0)
-                                                : keel::c64(0.0, 0.0);
+        auto c = cV.viewComplex(scratch);
+        keel::Array<keel::c64> rZero(scratch.allocator());
+        keel::ArrayRef<keel::c64> r{};
+        if (!single1) {
+            r = rV.viewComplex(scratch);
+        } else {
+            rZero.resize(n, keel::c64(0.0, 0.0));
+            r = {rZero.data(), n};
+        }
         auto M = Value::matrix(m, n, ValueType::COMPLEX, mr);
         keel::c64 *dst = M.complexDataMut();
         for (keel::usize j = 0; j < n; ++j)

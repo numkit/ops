@@ -101,7 +101,7 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
         for (keel::usize j = 0; j < R && isDiag; ++j) {
             for (keel::usize i = 0; i < R; ++i) {
                 if (i == j) continue;
-                keel::c64 v = aCplx ? a.complexElem(i + j * R) : keel::c64(a.elemAsDouble(i + j * R), 0.0);
+                keel::c64 v = a.elemAsComplex(i + j * R);
                 if (v.real() != 0.0 || v.imag() != 0.0) {
                     isDiag = false;
                     break;
@@ -114,7 +114,7 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
             keel::fill(od, od + R * R, keel::c64(0.0, 0.0));
             bool anyImag = false;
             for (keel::usize i = 0; i < R; ++i) {
-                keel::c64 d = aCplx ? a.complexElem(i + i * R) : keel::c64(a.elemAsDouble(i + i * R), 0.0);
+                keel::c64 d = a.elemAsComplex(i + i * R);
                 keel::c64 dp = (!aCplx && !bCplx && d.real() >= 0.0)
                                  ? keel::c64(keel::pow(d.real(), bs), 0.0)
                                  : keel::pow(d, expC);
@@ -134,11 +134,7 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
         keel::ArenaTemp scratch = keel::get_scratch(p);
         keel::Allocator *sa = scratch.allocator();
         keel::Array<keel::c64> Ac(R * R, sa);
-        if (aCplx) {
-            keel::copy_n(a.complexData(), R * R, Ac.data());
-        } else {
-            for (keel::usize k = 0; k < R * R; ++k) Ac[k] = keel::c64(a.elemAsDouble(k), 0.0);
-        }
+        a.copyAsComplex({Ac.data(), R * R});
         bool isHermitian = true;
         for (keel::usize j = 0; j < R && isHermitian; ++j) {
             if (Ac[j + j * R].imag() != 0.0) { isHermitian = false; break; }
