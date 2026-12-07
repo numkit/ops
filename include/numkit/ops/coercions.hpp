@@ -171,4 +171,50 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     }
 }
 
+/// Coerce single/logical/char/int/string scalars to DOUBLE while preserving DOUBLE and COMPLEX.
+[[nodiscard]] inline Value toDoubleMatrixWithStringCodes(const Value &v, keel::Allocator *mr = nullptr)
+{
+    const ValueType t = v.type();
+    if (t == ValueType::DOUBLE || t == ValueType::COMPLEX)
+        return v;
+    if (t == ValueType::STRING) {
+        const keel::String sv = v.toString(mr);
+        Value out = Value::matrix(1u, sv.size(), ValueType::DOUBLE, mr);
+        keel::f64 *od = out.doubleDataMut();
+        for (keel::usize i = 0u; i < sv.size(); ++i)
+            od[i] = keel::as<keel::f64>(keel::as<keel::u8>(sv.data()[i]));
+        return out;
+    }
+    if (t == ValueType::SINGLE || t == ValueType::LOGICAL
+        || t == ValueType::CHAR || isIntegerType(t)) {
+        return toDoubleArray(v, mr);
+    }
+    return v;
+}
+
+/// Build a `1 x numel(v)` DOUBLE or COMPLEX row scaled by `factor`.
+[[nodiscard]] inline Value scaleRealOrComplexRow(const Value &v, keel::f64 factor,
+                                                 keel::Allocator *mr = nullptr)
+{
+    const keel::usize n = v.numel();
+    if (v.isComplex()) {
+        Value out = Value::matrixUninit(1u, n, ValueType::COMPLEX, mr);
+        if (n > 0u) {
+            keel::ArenaTemp scratch = keel::get_scratch(mr);
+            const auto src = v.viewComplex(scratch);
+            keel::c64 *dst = out.complexDataMut();
+            for (keel::usize i = 0u; i < n; ++i) dst[i] = src[i] * factor;
+        }
+        return out;
+    }
+    Value out = Value::matrixUninit(1u, n, ValueType::DOUBLE, mr);
+    if (n > 0u) {
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        const auto src = v.viewDouble(scratch);
+        keel::f64 *dst = out.doubleDataMut();
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = src[i] * factor;
+    }
+    return out;
+}
+
 } // namespace numkit::ops
