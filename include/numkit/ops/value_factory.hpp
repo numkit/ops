@@ -13,6 +13,7 @@
 
 #include <keel/core.h>
 #include <keel/memory.h>
+#include <keel/vmath.h>
 #include <numkit/value/value.hpp>
 
 
@@ -64,6 +65,67 @@ inline Value createLike(const Value &src, ValueType type, keel::Allocator *mr = 
 inline Value createLikeUninit(const Value &src, ValueType type, keel::Allocator *mr = nullptr)
 {
     return createForDimsUninit(src.dims(), type, mr);
+}
+
+// SIMD-backed construction of DOUBLE Values from typed contiguous buffers.
+template <class Src>
+    requires(keel::IsIntegral<keel::RemoveCvRef<Src>> && !keel::IsSame<keel::RemoveCvRef<Src>, bool>)
+         || keel::IsFloatingPoint<keel::RemoveCvRef<Src>>
+inline Value fromBufferDouble(const Dims &d, keel::ArrayRef<Src> src, keel::Allocator *mr = nullptr)
+{
+    using CleanSrc = keel::RemoveCvRef<Src>;
+    const keel::usize n = d.numel();
+    if (n == 0u) return Value::forDims(d, ValueType::DOUBLE, mr);
+    Value out = Value::forDimsUninit(d, ValueType::DOUBLE, mr);
+    keel::f64 *dst = out.doubleDataMut();
+    const CleanSrc *s = src.data();
+    if constexpr (keel::IsSame<CleanSrc, keel::f64>) {
+        keel::mem_copy(dst, s, n * sizeof(keel::f64));
+    } else if constexpr (keel::IsSame<CleanSrc, keel::f32> ||
+                         keel::IsSame<CleanSrc, keel::i8>  || keel::IsSame<CleanSrc, keel::i16> ||
+                         keel::IsSame<CleanSrc, keel::i32> || keel::IsSame<CleanSrc, keel::i64> ||
+                         keel::IsSame<CleanSrc, keel::u8>  || keel::IsSame<CleanSrc, keel::u16> ||
+                         keel::IsSame<CleanSrc, keel::u32> || keel::IsSame<CleanSrc, keel::u64>) {
+        keel::vmath::convert<CleanSrc, keel::f64>(s, dst, n);
+    } else if constexpr (keel::IsUnsigned<CleanSrc> && sizeof(CleanSrc) == 8) {
+        keel::vmath::convert<keel::u64, keel::f64>(reinterpret_cast<const keel::u64 *>(s), dst, n);
+    } else if constexpr (keel::IsUnsigned<CleanSrc> && sizeof(CleanSrc) == 4) {
+        keel::vmath::convert<keel::u32, keel::f64>(reinterpret_cast<const keel::u32 *>(s), dst, n);
+    } else if constexpr (!keel::IsUnsigned<CleanSrc> && sizeof(CleanSrc) == 8) {
+        keel::vmath::convert<keel::i64, keel::f64>(reinterpret_cast<const keel::i64 *>(s), dst, n);
+    } else if constexpr (!keel::IsUnsigned<CleanSrc> && sizeof(CleanSrc) == 4) {
+        keel::vmath::convert<keel::i32, keel::f64>(reinterpret_cast<const keel::i32 *>(s), dst, n);
+    } else {
+        for (keel::usize i = 0u; i < n; ++i) dst[i] = keel::as<keel::f64>(s[i]);
+    }
+    return out;
+}
+
+template <class Src>
+inline Value fromVectorDouble(keel::ArrayRef<Src> src, bool asRow = false, keel::Allocator *mr = nullptr)
+{
+    const keel::usize n = src.size();
+    return fromBufferDouble(Dims(asRow ? 1u : n, asRow ? n : 1u), src, mr);
+}
+
+// SIMD-backed construction of 1-based DOUBLE index arrays from 0-based 32/64-bit integer buffers.
+template <class Idx>
+    requires(keel::IsIntegral<keel::RemoveCvRef<Idx>> && !keel::IsSame<keel::RemoveCvRef<Idx>, bool>
+             && (sizeof(Idx) == 4 || sizeof(Idx) == 8))
+inline Value fromIndices0Based(const Dims &d, keel::ArrayRef<Idx> idx, keel::Allocator *mr = nullptr)
+{
+    const keel::usize n = d.numel();
+    if (n == 0u) return Value::forDims(d, ValueType::DOUBLE, mr);
+    Value out = Value::forDimsUninit(d, ValueType::DOUBLE, mr);
+    keel::vmath::indices_0_to_1_f64(idx.data(), out.doubleDataMut(), n);
+    return out;
+}
+
+template <class Idx>
+inline Value fromIndices0Based(keel::ArrayRef<Idx> idx, bool asRow = false, keel::Allocator *mr = nullptr)
+{
+    const keel::usize n = idx.size();
+    return fromIndices0Based(Dims(asRow ? 1u : n, asRow ? n : 1u), idx, mr);
 }
 
 } // namespace numkit::ops

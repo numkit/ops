@@ -58,9 +58,19 @@ Value logical(const Value &x, keel::Allocator *mr)
         return x;
     if (x.isScalar())
         return Value::logicalScalar(x.toScalar() != 0, p);
-    Value r = createLike(x, ValueType::LOGICAL, p);
-    for (keel::usize i = 0; i < x.numel(); ++i)
-        r.logicalDataMut()[i] = x.elemAsDouble(i) != 0 ? 1 : 0;
+    const keel::usize n = x.numel();
+    if (n == 0u)
+        return createLike(x, ValueType::LOGICAL, p);
+    Value r = createLikeUninit(x, ValueType::LOGICAL, p);
+    if (x.type() == ValueType::DOUBLE) {
+        keel::vmath::nonzero_to_u8<keel::f64>(x.doubleData(), r.logicalDataMut(), n);
+    } else if (x.type() == ValueType::SINGLE) {
+        keel::vmath::nonzero_to_u8<keel::f32>(x.singleData(), r.logicalDataMut(), n);
+    } else {
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0u; i < n; ++i)
+            dst[i] = x.elemAsDouble(i) != 0 ? 1u : 0u;
+    }
     return r;
 }
 
