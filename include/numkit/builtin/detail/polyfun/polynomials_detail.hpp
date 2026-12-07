@@ -29,10 +29,7 @@ keel::Array<keel::f64> readPolyAsDouble(const Value &p, const char *fn, keel::Al
     if (!p.dims().isVector() && !p.isScalar() && !p.isEmpty())
         throw Error(keel::format("{}: argument must be a vector", fn),
                      0, 0, fn, "", keel::format("numkit:{}:notVector", fn));
-    const keel::usize n = p.numel();
-    keel::Array<keel::f64> v(n, mr);
-    p.copyAsDouble(v.as_mut_ref());
-    return v;
+    return p.toDoubleArray(mr);
 }
 
 [[maybe_unused]] keel::Array<keel::f64> polyConv(const keel::f64 *a, keel::usize na, const keel::f64 *b, keel::usize nb, keel::Allocator *mr)
@@ -65,10 +62,7 @@ namespace {
     if (!v.dims().isVector() && !v.isScalar() && !v.isEmpty())
         throw Error(keel::format("{}: argument must be a vector", fn),
                      0, 0, fn, "", keel::format("numkit:{}:notVector", fn));
-    const keel::usize n = v.numel();
-    keel::Array<keel::c64> r(n, mr);
-    v.copyAsComplex(r.as_mut_ref());
-    return r;
+    return v.toComplexArray(mr);
 }
 
 Value complexColFromVec(const keel::c64 *v, keel::usize n, keel::Allocator *mr)
