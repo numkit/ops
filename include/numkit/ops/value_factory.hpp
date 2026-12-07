@@ -59,12 +59,12 @@ inline Value createForDimsUninit(const Dims &d, ValueType type, keel::Allocator 
 // corrupts the heap when src is 3D+).
 inline Value createLike(const Value &src, ValueType type, keel::Allocator *mr = nullptr)
 {
-    return createForDims(src.dims(), type, mr);
+    return Value::like(src, type, mr);
 }
 
 inline Value createLikeUninit(const Value &src, ValueType type, keel::Allocator *mr = nullptr)
 {
-    return createForDimsUninit(src.dims(), type, mr);
+    return Value::likeUninit(src, type, mr);
 }
 
 // SIMD-backed construction of DOUBLE Values from typed contiguous buffers.
