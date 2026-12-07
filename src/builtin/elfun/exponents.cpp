@@ -51,15 +51,7 @@ Value expm1(const Value &x, Value *hint, keel::Allocator *mr)
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
         [](const keel::c64 *in, keel::c64 *out, keel::usize n) { keel::vmath::expm1(in, out, n); },
         [](keel::f64 v) { return keel::expm1(v); },
-        [](const keel::c64 &c) {
-            if (c.im == 0.0)
-                return keel::c64(keel::expm1(c.re), c.im);
-            const keel::f64 er = keel::exp(c.re);
-            if (!keel::is_finite(er) || !keel::is_finite(c.im))
-                return keel::exp(c) - 1.0;
-            const keel::f64 sh = keel::sin(0.5 * c.im);
-            return keel::c64(keel::expm1(c.re) - 2.0 * er * sh * sh, er * keel::sin(c.im));
-        },
+        [](const keel::c64 &c) { return keel::expm1(c); },
         mr);
 }
 
@@ -87,7 +79,7 @@ Value log2(const Value &x, Value *hint, keel::Allocator *mr)
         inNonNegDomain,
         [](keel::f64 v) { return keel::log2(v); },
         vmath_detail::log2RealToComplex,
-        [](const keel::c64 &c) { return keel::log(c) / keel::log(2.0); },
+        [](const keel::c64 &c) { return keel::log2(c); },
         mr);
 }
 
@@ -115,13 +107,7 @@ Value log1p(const Value &x, Value *hint, keel::Allocator *mr)
         inGeMinusOneDomain,
         [](keel::f64 v) { return keel::log1p(v); },
         vmath_detail::log1pRealToComplex,
-        [](const keel::c64 &c) {
-            if (keel::abs(c.re) < 0.5 && keel::abs(c.im) < 0.5) {
-                return keel::c64(0.5 * keel::log1p(2.0 * c.re + (c.re * c.re + c.im * c.im)),
-                                 keel::atan2(c.im, 1.0 + c.re));
-            }
-            return keel::log(keel::c64(1.0, 0.0) + c);
-        },
+        [](const keel::c64 &c) { return keel::log1p(c); },
         mr);
 }
 
@@ -273,20 +259,6 @@ Value pow2(const Value &f, const Value &e, keel::Allocator *mr)
         [](keel::f64 ff, keel::f64 ee) {
             return keel::ldexp(ff, keel::as<keel::i32>(keel::floor(ee)));
         }, mr);
-}
-
-Value nextpow2(const Value &n, keel::Allocator *mr)
-{
-    auto nextPow2Scalar = [](keel::f64 v) -> keel::f64 {
-        if (keel::is_nan(v)) return v;
-        keel::f64 a = keel::abs(v);
-        if (a <= 1.0) return 0.0;
-        keel::i32 exp_val = 0;
-        keel::f64 frac = keel::frexp(a, &exp_val);
-        if (frac == 0.5) return keel::as<keel::f64>(exp_val - 1);
-        return keel::as<keel::f64>(exp_val);
-    };
-    return unaryDouble(n, nextPow2Scalar, mr);
 }
 
 Value nthroot(const Value &x, const Value &n, keel::Allocator *mr)

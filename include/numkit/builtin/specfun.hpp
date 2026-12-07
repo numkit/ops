@@ -312,6 +312,14 @@ Value perms(const Value &v, keel::Allocator *mr = nullptr);
 /// @see lcm
 Value gcd(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
+/// @brief Greatest common divisor and Bezout coefficients (`[g, u, v] = gcd(a, b)`).
+/// @param outs Output slots (`1` for `g`, `2` for `[g, u]`, `3` for `[g, u, v]`).
+/// @param a First operand.
+/// @param b Second operand.
+/// @param mr Memory resource.
+/// @see lcm
+void gcd(keel::MutArrayRef<Value> outs, const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+
 /// @brief Least common multiple of two integers or arrays (`lcm(a, b)`).
 /// @param a First operand.
 /// @param b Second operand.

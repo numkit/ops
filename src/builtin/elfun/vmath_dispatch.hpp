@@ -475,7 +475,7 @@ inline keel::c64 log2RealToComplex(keel::f64 v) noexcept
 {
     if (keel::is_nan(v))         return keel::c64(v, 0.0);
     if (v >= 0.0)                return keel::c64(keel::log2(v), 0.0);
-    return keel::log(keel::c64(v, 0.0)) / keel::log(2.0);
+    return keel::log2(keel::c64(v, 0.0));
 }
 
 inline keel::c64 log10RealToComplex(keel::f64 v) noexcept

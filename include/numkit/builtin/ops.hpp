@@ -426,6 +426,13 @@ Value bitshift(const Value &a, const Value &k, keel::Allocator *mr = nullptr);
 /// @return Bitwise inverted values.
 Value bitcmp(const Value &a, keel::i32 width = 64, keel::Allocator *mr = nullptr);
 
+/// @brief Bitwise complement with inferred class, assumed integer class name, or bit width (`bitcmp(a)` / `bitcmp(a, assumedtype)`).
+/// @param a Input integer or double array.
+/// @param assumedTypeOrWidth Empty (1-arg integer form), integer class string (`'uint8'`..`'int64'`), or scalar bit width `1..64`.
+/// @param mr Memory resource.
+/// @return Bitwise inverted values.
+Value bitcmp(const Value &a, const Value &assumedTypeOrWidth, keel::Allocator *mr = nullptr);
+
 /// @brief Sets specified bit in integer array (`bitset(a, n, val)`).
 /// @param a Input integer array.
 /// @param n 1-based bit position index.

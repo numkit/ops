@@ -84,8 +84,7 @@ namespace {
 // MATLAB eps(x): distance from |x| to the next larger double.
 inline keel::f64 matlabEps(keel::f64 x)
 {
-    x = keel::abs(x);
-    return keel::nextafter(x, keel::Limits<keel::f64>::infinity()) - x;
+    return keel::ulp(x);
 }
 
 // Append the colon range lo:step:hi (MATLAB colon point count, with the usual

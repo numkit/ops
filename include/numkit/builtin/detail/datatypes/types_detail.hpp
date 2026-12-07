@@ -3,6 +3,7 @@
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
+#include <keel/bits.h>
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/memory.h>
@@ -10,15 +11,10 @@
 #include <keel/string.h>
 #include <keel/complex.h>
 #include <keel/utf8.h>
+#include <keel/vmath.h>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/ops/reductions.hpp>  // engine-free numkit::builtin::detail dim-infra (ops re-export)
-
-
-
-
-#include <numkit/builtin/detail/datatypes/casts.hpp>
-#include <numkit/builtin/detail/datafun/isfinite.hpp>
 
 namespace numkit::builtin {
 
@@ -82,35 +78,27 @@ Value numericConstructor(ValueType targetType, const Value &x, keel::Allocator *
 
     if constexpr (keel::IsIntegral<T>) {
         if (x.type() == ValueType::DOUBLE) {
-            const keel::f64 *src = x.doubleData();
-            if constexpr (keel::IsSame<T, keel::i8>)        ::numkit::builtin::detail::doubleToInt8 (src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::i16>)  ::numkit::builtin::detail::doubleToInt16(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::i32>)  ::numkit::builtin::detail::doubleToInt32(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::i64>)  ::numkit::builtin::detail::doubleToInt64(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u8>)   ::numkit::builtin::detail::doubleToUInt8 (src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u16>)  ::numkit::builtin::detail::doubleToUInt16(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u32>)  ::numkit::builtin::detail::doubleToUInt32(src, dst, n);
-            else if constexpr (keel::IsSame<T, keel::u64>)  ::numkit::builtin::detail::doubleToUInt64(src, dst, n);
+            keel::vmath::convert_saturate_round<T>(x.doubleData(), dst, n);
             return r;
         }
     } else if constexpr (keel::IsSame<T, keel::f64>) {
         switch (x.type()) {
-        case ValueType::INT8:    ::numkit::builtin::detail::int8ToDouble  (x.int8Data(),    dst, n); return r;
-        case ValueType::INT16:   ::numkit::builtin::detail::int16ToDouble (x.int16Data(),   dst, n); return r;
-        case ValueType::INT32:   ::numkit::builtin::detail::int32ToDouble (x.int32Data(),   dst, n); return r;
-        case ValueType::INT64:   ::numkit::builtin::detail::int64ToDouble (x.int64Data(),   dst, n); return r;
-        case ValueType::UINT8:   ::numkit::builtin::detail::uint8ToDouble (x.uint8Data(),   dst, n); return r;
-        case ValueType::UINT16:  ::numkit::builtin::detail::uint16ToDouble(x.uint16Data(),  dst, n); return r;
-        case ValueType::UINT32:  ::numkit::builtin::detail::uint32ToDouble(x.uint32Data(),  dst, n); return r;
-        case ValueType::UINT64:  ::numkit::builtin::detail::uint64ToDouble(x.uint64Data(),  dst, n); return r;
-        case ValueType::LOGICAL: ::numkit::builtin::detail::uint8ToDouble (x.logicalData(), dst, n); return r;
-        case ValueType::CHAR:    ::numkit::builtin::detail::uint8ToDouble (reinterpret_cast<const keel::u8 *>(x.charData()), dst, n); return r;
-        case ValueType::SINGLE:  ::numkit::builtin::detail::singleToDouble(x.singleData(),  dst, n); return r;
+        case ValueType::INT8:    keel::vmath::convert<keel::i8,  keel::f64>(x.int8Data(),    dst, n); return r;
+        case ValueType::INT16:   keel::vmath::convert<keel::i16, keel::f64>(x.int16Data(),   dst, n); return r;
+        case ValueType::INT32:   keel::vmath::convert<keel::i32, keel::f64>(x.int32Data(),   dst, n); return r;
+        case ValueType::INT64:   keel::vmath::convert<keel::i64, keel::f64>(x.int64Data(),   dst, n); return r;
+        case ValueType::UINT8:   keel::vmath::convert<keel::u8,  keel::f64>(x.uint8Data(),   dst, n); return r;
+        case ValueType::UINT16:  keel::vmath::convert<keel::u16, keel::f64>(x.uint16Data(),  dst, n); return r;
+        case ValueType::UINT32:  keel::vmath::convert<keel::u32, keel::f64>(x.uint32Data(),  dst, n); return r;
+        case ValueType::UINT64:  keel::vmath::convert<keel::u64, keel::f64>(x.uint64Data(),  dst, n); return r;
+        case ValueType::LOGICAL: keel::vmath::convert<keel::u8,  keel::f64>(x.logicalData(), dst, n); return r;
+        case ValueType::CHAR:    keel::vmath::convert<keel::u8,  keel::f64>(reinterpret_cast<const keel::u8 *>(x.charData()), dst, n); return r;
+        case ValueType::SINGLE:  keel::vmath::convert<keel::f32, keel::f64>(x.singleData(),  dst, n); return r;
         default: break;
         }
     } else if constexpr (keel::IsSame<T, keel::f32>) {
         if (x.type() == ValueType::DOUBLE) {
-            ::numkit::builtin::detail::doubleToSingle(x.doubleData(), dst, n);
+            keel::vmath::convert<keel::f64, keel::f32>(x.doubleData(), dst, n);
             return r;
         }
     }
@@ -395,42 +383,16 @@ inline Value typedScalar(ValueType vt, T v, keel::Allocator *mr)
 } // anon
 namespace {
 
-// Byte-swap helper. 1-byte types pass through; 2/4/8-byte types
-// re-interpret as the matching unsigned int and reverse.
-template <typename T>
-T swapBytesScalar(T v)
-{
-    static_assert(keel::IsTriviallyCopyable<T>);
-    if constexpr (sizeof(T) == 1) {
-        return v;
-    } else if constexpr (sizeof(T) == 2) {
-        keel::u16 u; keel::mem_copy(&u, &v, 2);
-        u = keel::as<keel::u16>((u << 8) | (u >> 8));
-        T r; keel::mem_copy(&r, &u, 2); return r;
-    } else if constexpr (sizeof(T) == 4) {
-        keel::u32 u; keel::mem_copy(&u, &v, 4);
-        u = ((u & 0xFF000000U) >> 24) | ((u & 0x00FF0000U) >> 8)
-          | ((u & 0x0000FF00U) << 8)  | ((u & 0x000000FFU) << 24);
-        T r; keel::mem_copy(&r, &u, 4); return r;
-    } else {  // 8
-        keel::u64 u; keel::mem_copy(&u, &v, 8);
-        u = ((u & 0xFF00000000000000ULL) >> 56) | ((u & 0x00FF000000000000ULL) >> 40)
-          | ((u & 0x0000FF0000000000ULL) >> 24) | ((u & 0x000000FF00000000ULL) >> 8)
-          | ((u & 0x00000000FF000000ULL) << 8)  | ((u & 0x0000000000FF0000ULL) << 24)
-          | ((u & 0x000000000000FF00ULL) << 40) | ((u & 0x00000000000000FFULL) << 56);
-        T r; keel::mem_copy(&r, &u, 8); return r;
-    }
-}
-
 template <typename T>
 Value swapBytesArray(const Value &x, keel::Allocator *mr)
 {
-    Value r = createLike(x, x.type(), mr);
+    const keel::usize n = x.numel();
+    if (n == 0u) return createLike(x, x.type(), mr);
+    Value r = createLikeUninit(x, x.type(), mr);
     const T *src = static_cast<const T *>(x.rawData());
     T *dst = static_cast<T *>(r.rawDataMut());
-    const keel::usize n = x.numel();
     for (keel::usize i = 0; i < n; ++i)
-        dst[i] = swapBytesScalar(src[i]);
+        dst[i] = keel::byteswap(src[i]);
     return r;
 }
 

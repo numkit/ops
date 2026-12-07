@@ -352,6 +352,26 @@ Value allfinite(const Value &x, keel::Allocator *mr = nullptr);
 /// @return Logical scalar.
 Value anynan(const Value &x, keel::Allocator *mr = nullptr);
 
+/// @brief Distance from 1.0 to the next larger double precision number (`eps`).
+/// @param mr Memory resource.
+/// @return Scalar floating-point relative accuracy `2^-52`.
+/// @see realmin, realmax
+Value eps(keel::Allocator *mr = nullptr);
+
+/// @brief Floating-point relative accuracy for a named class (`eps(className)`).
+/// @param className Floating-point class name (`"double"` or `"single"`).
+/// @param mr Memory resource.
+/// @return Scalar floating-point relative accuracy.
+/// @throws numkit::Error `numkit:eps:invalidClassName` if \p className is neither `"double"` nor `"single"`.
+Value eps(keel::StringRef className, keel::Allocator *mr = nullptr);
+
+/// @brief Positive distance from `|x|` to the next larger floating-point number of the same class (`eps(x)`).
+/// @param x Floating-point scalar/array (`double`, `single`, or `complex`) or class name (`"double"`/`"single"`).
+/// @param mr Memory resource.
+/// @return Elementwise ULP spacing preserving floating-point precision (`single` vs `double`).
+/// @throws numkit::Error `numkit:eps:invalidClassName` on unsupported input class.
+Value eps(const Value &x, keel::Allocator *mr = nullptr);
+
 /// @brief Smallest positive normalized floating-point number (`realmin(className)`).
 /// @param className Floating-point class name (`"double"` or `"single"`).
 /// @param mr Memory resource.

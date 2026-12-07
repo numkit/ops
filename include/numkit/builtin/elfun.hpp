@@ -661,16 +661,6 @@ Value pow2(const Value &x, keel::Allocator *mr = nullptr);
 /// @see log2, pow2
 Value pow2(const Value &f, const Value &e, keel::Allocator *mr = nullptr);
 
-/// @brief Smallest integer exponent such that `2^p >= abs(n)` (`p = nextpow2(n)`).
-///
-/// Useful for determining optimal FFT buffer lengths.
-///
-/// @param n Input array or scalar.
-/// @param mr Memory resource for allocations (nullptr for default).
-/// @return Exponent array `p = ceil(log2(abs(n)))`.
-/// @see pow2, log2
-Value nextpow2(const Value &n, keel::Allocator *mr = nullptr);
-
 /// @brief Square root (`y = sqrt(x)`).
 ///
 /// Computes square root elementwise. Produces complex numbers for negative inputs.
