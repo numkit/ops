@@ -233,8 +233,7 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
                 return keel::move(r);
             };
             if (a.isComplex() && b.isScalar()) {
-                const keel::c64 sb = b.isComplex() ? b.toComplex()
-                                                   : keel::c64{b.elemAsDouble(0), 0.0};
+                const keel::c64 sb = b.elemAsComplex(0);
                 if (sb.imag() == 0.0) {
                     const keel::f64 er = sb.real();
                     if (er == 2.0)  return times(a, a, p);
@@ -252,8 +251,7 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
             }
             if (a.isScalar() && b.isComplex()) {
                 auto r = createLikeUninit(b, ValueType::COMPLEX, p);
-                const keel::c64 sa = a.isComplex() ? a.toComplex()
-                                                   : keel::c64{a.elemAsDouble(0), 0.0};
+                const keel::c64 sa = a.elemAsComplex(0);
                 keel::vmath::scalar_pow(sa, b.complexData(), r.complexDataMut(), b.numel());
                 return finishCx(keel::move(r));
             }
