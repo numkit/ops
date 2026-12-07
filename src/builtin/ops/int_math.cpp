@@ -152,8 +152,8 @@ inline T clampSigned(keel::i64 v) noexcept
 }
 
 template <typename T>
-void computeExtGcdOutputs(keel::MutArrayRef<Value> outs, const Value &a, const Value &b,
-                          ValueType targetType, keel::Allocator *mr)
+void computeExtGcdOutputs(const Value &a, const Value &b, ValueType targetType,
+                          keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
     auto readI64 = [](const Value &src, ValueType tgt, keel::usize i) -> keel::i64 {
         if constexpr (!keel::IsSame<T, keel::f64>) {
@@ -241,7 +241,7 @@ Value gcd(const Value &a, const Value &b, keel::Allocator *mr)
         mr);
 }
 
-void gcd(keel::MutArrayRef<Value> outs, const Value &a, const Value &b, keel::Allocator *mr)
+void gcd(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
     if (outs.empty()) return;
     if (outs.size() == 1) {
@@ -260,11 +260,11 @@ void gcd(keel::MutArrayRef<Value> outs, const Value &a, const Value &b, keel::Al
         return;
     }
     switch (rt) {
-    case ValueType::INT8:   computeExtGcdOutputs<keel::i8>(outs, a, b, rt, mr);  break;
-    case ValueType::INT16:  computeExtGcdOutputs<keel::i16>(outs, a, b, rt, mr); break;
-    case ValueType::INT32:  computeExtGcdOutputs<keel::i32>(outs, a, b, rt, mr); break;
-    case ValueType::INT64:  computeExtGcdOutputs<keel::i64>(outs, a, b, rt, mr); break;
-    default:                computeExtGcdOutputs<keel::f64>(outs, a, b, ValueType::DOUBLE, mr); break;
+    case ValueType::INT8:   computeExtGcdOutputs<keel::i8>(a, b, rt, outs, mr);  break;
+    case ValueType::INT16:  computeExtGcdOutputs<keel::i16>(a, b, rt, outs, mr); break;
+    case ValueType::INT32:  computeExtGcdOutputs<keel::i32>(a, b, rt, outs, mr); break;
+    case ValueType::INT64:  computeExtGcdOutputs<keel::i64>(a, b, rt, outs, mr); break;
+    default:                computeExtGcdOutputs<keel::f64>(a, b, ValueType::DOUBLE, outs, mr); break;
     }
 }
 
