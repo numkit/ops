@@ -14,6 +14,7 @@
 
 #include <keel/arena.h>
 #include <keel/array.h>
+#include <keel/hash.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/math.h>
@@ -25,10 +26,7 @@ namespace numkit::builtin {
 
 namespace {
 
-using detail::DoubleHashEq0;
 using detail::RowKey;
-using detail::RowKeyHash;
-using detail::RowKeyEq;
 using detail::rowHasNan;
 using detail::extractRow;
 using detail::rowLexCmp;
@@ -103,10 +101,10 @@ uniqueComplexFull(const Value &x, bool stable, bool last, keel::Allocator *alloc
     return keel::make_tuple(keel::move(cOut), keel::move(iaRow), keel::move(icRow));
 }
 
-keel::HashSet<keel::f64, DoubleHashEq0>
+keel::HashSet<keel::f64>
 hashSetNoNaN(const Value &x, keel::Allocator *alloc)
 {
-    keel::HashSet<keel::f64, DoubleHashEq0> s(alloc);
+    keel::HashSet<keel::f64> s(alloc);
     s.reserve(x.numel() / 2 + 1);
     const keel::f64 *p = x.doubleData();
     const keel::usize n = x.numel();
@@ -140,7 +138,7 @@ Value unique(const Value &x, bool stable, keel::Allocator *alloc)
 
     if (stable) {
         // First-occurrence order, no sort. Each NaN is distinct (kept).
-        keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+        keel::HashSet<keel::f64> seen(scratch.allocator());
         seen.reserve(n / 2 + 1);
         keel::Array<keel::f64> out(scratch.allocator());
         out.reserve(n);
@@ -151,7 +149,7 @@ Value unique(const Value &x, bool stable, keel::Allocator *alloc)
         return Value::fromRow(out.as_ref(), alloc);
     }
 
-    keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+    keel::HashSet<keel::f64> seen(scratch.allocator());
     seen.reserve(n / 2 + 1);
     keel::usize nanCount = 0;
     for (keel::usize i = 0; i < n; ++i) {
@@ -183,19 +181,19 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
 
     if (stable) {
         keel::ArenaTemp scratch = keel::get_scratch(alloc);
-        keel::HashMap<keel::f64, keel::usize, DoubleHashEq0> posByVal(scratch.allocator());
+        keel::HashMap<keel::f64, keel::usize> posByVal(scratch.allocator());
         posByVal.reserve(n / 2 + 1);
         keel::Array<keel::f64> uVals(scratch.allocator());
         keel::Array<keel::f64> iaVec(scratch.allocator());
         keel::Array<keel::f64> ic(n, scratch.allocator());
         const keel::f64 *p = x.doubleData();
         if (last) {
-            keel::HashMap<keel::f64, keel::usize, DoubleHashEq0> lastIdx(scratch.allocator());
+            keel::HashMap<keel::f64, keel::usize> lastIdx(scratch.allocator());
             lastIdx.reserve(n / 2 + 1);
             for (keel::usize i = 0; i < n; ++i)
                 if (!keel::is_nan(p[i]))
                     lastIdx.put(p[i], i);
-            keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+            keel::HashSet<keel::f64> seen(scratch.allocator());
             seen.reserve(lastIdx.size() + n / 2);
             for (keel::usize i = 0; i < n; ++i) {
                 if (keel::is_nan(p[i])) {
@@ -246,7 +244,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashMap<keel::f64, keel::usize, DoubleHashEq0> firstIdx(scratch.allocator());
+    keel::HashMap<keel::f64, keel::usize> firstIdx(scratch.allocator());
     firstIdx.reserve(n / 2 + 1);
     keel::Array<keel::usize> nanIdxOrder(scratch.allocator());
     const keel::f64 *p = x.doubleData();
@@ -271,7 +269,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
     for (keel::usize idx : nanIdxOrder)
         sorted.push_back({keel::kNaN, idx});
 
-    keel::HashMap<keel::f64, keel::usize, DoubleHashEq0> rankByValue(scratch.allocator());
+    keel::HashMap<keel::f64, keel::usize> rankByValue(scratch.allocator());
     rankByValue.reserve(firstIdx.size());
     const keel::usize nanRankBase = sorted.size() - nanIdxOrder.size();
     for (keel::usize r = 0; r < nanRankBase; ++r)
@@ -313,7 +311,7 @@ Value uniqueRows(const Value &x, bool stable, keel::Allocator *alloc)
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
 
     if (stable) {
-        keel::HashMap<RowKey, keel::usize, RowKeyHash, RowKeyEq> seen(scratch.allocator());
+        keel::HashMap<RowKey, keel::usize> seen(scratch.allocator());
         seen.reserve(rows);
         keel::Array<keel::usize> uniqRows(scratch.allocator());
         for (keel::usize r = 0; r < rows; ++r) {
@@ -326,7 +324,7 @@ Value uniqueRows(const Value &x, bool stable, keel::Allocator *alloc)
         return numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc);
     }
 
-    keel::HashMap<RowKey, keel::usize, RowKeyHash, RowKeyEq> firstIdx(scratch.allocator());
+    keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
     firstIdx.reserve(rows);
     keel::Array<keel::usize> nanRows(scratch.allocator());
     for (keel::usize r = 0; r < rows; ++r) {
@@ -365,7 +363,7 @@ uniqueRowsWithIndices(const Value &x, bool stable, bool last,
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
 
     if (stable) {
-        keel::HashMap<RowKey, keel::usize, RowKeyHash, RowKeyEq> posByKey(scratch.allocator());
+        keel::HashMap<RowKey, keel::usize> posByKey(scratch.allocator());
         keel::HashMap<keel::usize, keel::usize> posByNanRow(scratch.allocator());
         posByKey.reserve(rows);
         keel::Array<keel::usize> uniqRows(scratch.allocator());
@@ -398,7 +396,7 @@ uniqueRowsWithIndices(const Value &x, bool stable, bool last,
             keel::move(iaCol), keel::move(icRow));
     }
 
-    keel::HashMap<RowKey, keel::usize, RowKeyHash, RowKeyEq> firstIdx(scratch.allocator());
+    keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
     firstIdx.reserve(rows);
     keel::Array<keel::usize> nanRowOrder(scratch.allocator());
     for (keel::usize r = 0; r < rows; ++r) {
@@ -421,7 +419,7 @@ uniqueRowsWithIndices(const Value &x, bool stable, bool last,
     const keel::usize nanRankBase = uniqRows.size();
     uniqRows.append(nanRowOrder);
 
-    keel::HashMap<RowKey, keel::usize, RowKeyHash, RowKeyEq> rankByKey(scratch.allocator());
+    keel::HashMap<RowKey, keel::usize> rankByKey(scratch.allocator());
     rankByKey.reserve(nanRankBase);
     for (keel::usize r = 0; r < nanRankBase; ++r)
         rankByKey.put(extractRow(src, cols, rows, uniqRows[r], scratch.allocator()), r);
@@ -535,7 +533,7 @@ Value ismember(const Value &a, const Value &b, keel::Allocator *alloc)
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64, DoubleHashEq0> setB(scratch.allocator());
+    keel::HashSet<keel::f64> setB(scratch.allocator());
     setB.reserve(nb);
     const keel::f64 *pb = b.doubleData();
     for (keel::usize i = 0; i < nb; ++i)
@@ -558,7 +556,7 @@ Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *all
         return complexSetOp(a, b, CxSetOp::Union, stable, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     if (stable) {
-        keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+        keel::HashSet<keel::f64> seen(scratch.allocator());
         keel::Array<keel::f64> out(scratch.allocator());
         out.reserve(a.numel() + b.numel());
         const keel::f64 *pa = a.doubleData();
@@ -587,7 +585,7 @@ Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator 
     if (stable) {
         keel::ArenaTemp scr = keel::get_scratch(alloc);
         auto setB = hashSetNoNaN(b, scr.allocator());
-        keel::HashSet<keel::f64, DoubleHashEq0> seen(scr.allocator());
+        keel::HashSet<keel::f64> seen(scr.allocator());
         keel::Array<keel::f64> out(scr.allocator());
         const keel::f64 *pa = a.doubleData();
         for (keel::usize i = 0; i < a.numel(); ++i) {
@@ -603,7 +601,7 @@ Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator 
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     auto smallSet = hashSetNoNaN(small, scratch.allocator());
-    keel::HashSet<keel::f64, DoubleHashEq0> seenInLarge(scratch.allocator());
+    keel::HashSet<keel::f64> seenInLarge(scratch.allocator());
     seenInLarge.reserve(smallSet.size());
     keel::Array<keel::f64> out(scratch.allocator());
     out.reserve(smallSet.size());
@@ -625,7 +623,7 @@ Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *allo
         return complexSetOp(a, b, CxSetOp::Diff, stable, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     auto setB = hashSetNoNaN(b, scratch.allocator());
-    keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+    keel::HashSet<keel::f64> seen(scratch.allocator());
     seen.reserve(a.numel() / 2 + 1);
     keel::Array<keel::f64> out(scratch.allocator());
     out.reserve(a.numel());
@@ -655,7 +653,7 @@ Value setxor(const Value &a, const Value &b, keel::Allocator *alloc)
     if (a.numel() == 0 && b.numel() == 0) return emptyRow(alloc);
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64, DoubleHashEq0> sa(scratch.allocator()), sb(scratch.allocator());
+    keel::HashSet<keel::f64> sa(scratch.allocator()), sb(scratch.allocator());
     sa.reserve(a.numel());
     sb.reserve(b.numel());
     for (keel::usize i = 0; i < a.numel(); ++i) sa.insert(a.doubleData()[i]);
@@ -674,7 +672,7 @@ Value allunique(const Value &x, keel::Allocator *alloc)
     const keel::usize n = x.numel();
     if (n <= 1) return Value::logicalScalar(true, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+    keel::HashSet<keel::f64> seen(scratch.allocator());
     seen.reserve(n);
     const keel::f64 *p = x.doubleData();
     for (keel::usize i = 0; i < n; ++i) {
@@ -690,7 +688,7 @@ Value numunique(const Value &x, keel::Allocator *alloc)
     const keel::usize n = x.numel();
     if (n == 0) return Value::scalar(0.0, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
+    keel::HashSet<keel::f64> seen(scratch.allocator());
     seen.reserve(n);
     keel::usize nanCount = 0;
     const keel::f64 *p = x.doubleData();

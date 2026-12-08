@@ -14,50 +14,9 @@
 
 namespace numkit::builtin::detail {
 
-// Hash that normalises -0 -> +0 so the two share a bucket.
-struct DoubleHashEq0 {
-    keel::u64 operator()(keel::f64 v) const noexcept
-    {
-        if (v == 0.0) return 0; // covers both +0 and -0
-        keel::u64 bits = keel::bit_cast<keel::u64>(v);
-        bits ^= bits >> 33;
-        bits *= 0xff51afd7ed558ccdULL;
-        bits ^= bits >> 33;
-        bits *= 0xc4ceb9fe1a85ec53ULL;
-        bits ^= bits >> 33;
-        return bits;
-    }
-};
-
 // ── 'rows' helpers ──────────────────────────────────────────────────────────
 
 using RowKey = keel::Array<keel::f64>;
-
-struct RowKeyHash {
-    keel::u64 operator()(const RowKey &k) const noexcept
-    {
-        keel::u64 h = 0xcbf29ce484222325ULL;
-        for (keel::f64 v : k) {
-            keel::u64 bits = (v == 0.0) ? 0ULL : keel::bit_cast<keel::u64>(v);
-            bits ^= bits >> 33;
-            bits *= 0xff51afd7ed558ccdULL;
-            bits ^= bits >> 33;
-            h ^= bits + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-        }
-        return h;
-    }
-};
-
-struct RowKeyEq {
-    bool operator()(const RowKey &a, const RowKey &b) const noexcept
-    {
-        if (a.size() != b.size()) return false;
-        for (keel::usize i = 0; i < a.size(); ++i) {
-            if (a[i] != b[i]) return false;
-        }
-        return true;
-    }
-};
 
 inline bool rowHasNan(const keel::f64 *p, keel::usize cols, keel::usize rows, keel::usize r)
 {
@@ -69,7 +28,8 @@ inline bool rowHasNan(const keel::f64 *p, keel::usize cols, keel::usize rows, ke
 inline RowKey extractRow(const keel::f64 *p, keel::usize cols, keel::usize rows,
                          keel::usize r, keel::Allocator *alloc)
 {
-    RowKey k(cols, alloc);
+    RowKey k(alloc);
+    k.resize_uninit(cols);
     for (keel::usize c = 0; c < cols; ++c) {
         const keel::f64 v = p[c * rows + r];
         k[c] = (v == 0.0) ? 0.0 : v;
