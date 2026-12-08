@@ -115,7 +115,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        2a47a391be8a449d9d0e3ddfe495a0fdfd7be37b
+        GIT_TAG        b2a0535ab512ae6d363905aad000e6f4dc52f352
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -145,7 +145,7 @@ if(NOT TARGET keel::linalg)
     FetchContent_Declare(
         keel_linalg
         GIT_REPOSITORY https://github.com/keelcpp/linalg.git
-        GIT_TAG        05b51415563cb4f8976b5959ddd6f218a2c1f554
+        GIT_TAG        7ee803b5ab751077b08377e1b882604e75349db9
     )
     FetchContent_MakeAvailable(keel_linalg)
 endif()
@@ -164,7 +164,7 @@ if(NOT TARGET keel::vmath)
     FetchContent_Declare(
         keel_vmath
         GIT_REPOSITORY https://github.com/keelcpp/vmath.git
-        GIT_TAG        2598e00fab064562a31d0b5130c1c946cded181f
+        GIT_TAG        240d11d842aecc4d5c43bf21e99a021e90441bb3
     )
     FetchContent_MakeAvailable(keel_vmath)
 endif()
@@ -183,7 +183,7 @@ if(NOT TARGET stem::specfun)
     FetchContent_Declare(
         stem_specfun
         GIT_REPOSITORY https://github.com/stemcpp/specfun.git
-        GIT_TAG        c09606b5520125af3b6c417195054866c2cef30f
+        GIT_TAG        c1ac566718cfbd71af31f0955c43cf128ab5905f
     )
     FetchContent_MakeAvailable(stem_specfun)
 endif()
@@ -221,7 +221,7 @@ if(NOT TARGET stem::interp)
     FetchContent_Declare(
         stem_interp
         GIT_REPOSITORY https://github.com/stemcpp/interp.git
-        GIT_TAG        3cbbc691ae3f6a9b183e639829962e5549b617a6
+        GIT_TAG        321a33eb735892f0daf92c43558b92d230aac78d
     )
     FetchContent_MakeAvailable(stem_interp)
 endif()
@@ -240,7 +240,7 @@ if(NOT TARGET stem::quad)
     FetchContent_Declare(
         stem_quad
         GIT_REPOSITORY https://github.com/stemcpp/quad.git
-        GIT_TAG        4c6ffb5f6a4fbdcdfa8b7376c2d9c8f3eb49911f
+        GIT_TAG        c401e1bcfccf0df630387fa467fb8856ca7a01f0
     )
     FetchContent_MakeAvailable(stem_quad)
 endif()
@@ -259,7 +259,7 @@ if(NOT TARGET stem::poly)
     FetchContent_Declare(
         stem_poly
         GIT_REPOSITORY https://github.com/stemcpp/poly.git
-        GIT_TAG        a25a8631130f75514b731cdcf2adf3181bdec183
+        GIT_TAG        baa9dd7b12b59503730b9d66ec938ab20d4c91c1
     )
     FetchContent_MakeAvailable(stem_poly)
 endif()
@@ -280,7 +280,7 @@ if(NOT TARGET stem::stats)
     FetchContent_Declare(
         stem_stats
         GIT_REPOSITORY https://github.com/stemcpp/stats.git
-        GIT_TAG        fb489762bead320ccf76e8012f6cee5d50fe4be1
+        GIT_TAG        92d5544861bb04d40ed1bd988815bb64b6e08c5e
     )
     FetchContent_MakeAvailable(stem_stats)
 endif()
