@@ -421,4 +421,50 @@ Value randperm(RngContext &rng, keel::usize n, keel::usize k, keel::Allocator *m
     return r;
 }
 
+void RngContext::fillNormal(keel::MutArrayRef<keel::f64> dst, keel::f64 sigma)
+{
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        dst[i] = sigma * nextNormal();
+}
+
+void RngContext::fillComplexNormal(keel::MutArrayRef<keel::c64> dst, keel::f64 sigma)
+{
+    for (keel::usize i = 0; i < dst.size(); ++i) {
+        const keel::f64 re = sigma * nextNormal();
+        const keel::f64 im = sigma * nextNormal();
+        dst[i] = keel::c64(re, im);
+    }
+}
+
+void RngContext::fillUniform(keel::MutArrayRef<keel::f64> dst)
+{
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        dst[i] = nextUniform();
+}
+
+void RngContext::fillRes53(keel::MutArrayRef<keel::f64> dst)
+{
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        dst[i] = genRes53();
+}
+
+void RngContext::fillRes53Seeded(keel::u32 seed, keel::MutArrayRef<keel::f64> dst)
+{
+    MatlabMT19937 local;
+    local.seed(seed);
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        dst[i] = local.genRes53();
+}
+
+void RngContext::fillRayleighCN01(keel::MutArrayRef<keel::c64> dst)
+{
+    const keel::f64 s = keel::sqrt(0.5);
+    auto scratch = keel::get_scratch();
+    keel::Array<keel::f64> re(dst.size(), 0.0, scratch.allocator());
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        re[i] = s * nextNormal();
+    for (keel::usize i = 0; i < dst.size(); ++i)
+        dst[i] = keel::c64(re[i], s * nextNormal());
+}
+
 } // namespace numkit::ops

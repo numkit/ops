@@ -15,9 +15,11 @@
 
 #pragma once
 
+#include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/memory.h>
+#include <keel/ref.h>
 #include <numkit/ops/matlab_mt19937.hpp>
 #include <numkit/value/value.hpp>
 
@@ -53,6 +55,19 @@ public:
     /// Session-aware standard normal N(0, 1): v4Normal() or v5Normal() in legacy mode, else
     /// MATLAB-exact 256-layer Marsaglia-Tsang Ziggurat on the MT19937 stream.
     keel::f64 nextNormal();
+
+    /// Fill `dst` with N(0, sigma^2) draws from the session normal stream.
+    void fillNormal(keel::MutArrayRef<keel::f64> dst, keel::f64 sigma = 1.0);
+    /// Fill `dst` with independent (re, im) ~ N(0, sigma^2) draws per element.
+    void fillComplexNormal(keel::MutArrayRef<keel::c64> dst, keel::f64 sigma = 1.0);
+    /// Fill `dst` with session-aware uniform U(0, 1) draws.
+    void fillUniform(keel::MutArrayRef<keel::f64> dst);
+    /// Fill `dst` with canonical 53-bit MT19937 uniforms in (0, 1).
+    void fillRes53(keel::MutArrayRef<keel::f64> dst);
+    /// Fill `dst` using a fresh local MT19937 seeded with `seed` (53-bit uniforms).
+    static void fillRes53Seeded(keel::u32 seed, keel::MutArrayRef<keel::f64> dst);
+    /// Fill `dst` with CN(0, 1): all real components drawn first, then all imaginary components.
+    void fillRayleighCN01(keel::MutArrayRef<keel::c64> dst);
 
     // ── MATLAB rng() control ──────────────────────────────────────────
     /// Seed the stream. `seed == 0` ≡ `rng('default')`.
