@@ -20,7 +20,6 @@
 
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
-#include <numkit/ops/rows_helpers.hpp>
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/coercions.hpp>
 #include <numkit/ops/la_solve.hpp>

@@ -66,13 +66,14 @@ foreach(_keel_pair
     endif()
 endforeach()
 
-# Standalone stemcpp libraries (specfun, geom, interp, quad, poly)
+# Standalone stemcpp libraries (specfun, geom, interp, quad, poly, stats)
 foreach(_stem_pair
     "STEM_SPECFUN:specfun"
     "STEM_GEOM:geom"
     "STEM_INTERP:interp"
     "STEM_QUAD:quad"
     "STEM_POLY:poly"
+    "STEM_STATS:stats"
 )
     string(REPLACE ":" ";" _stem_parts "${_stem_pair}")
     list(GET _stem_parts 0 _stem_var)
@@ -98,13 +99,14 @@ set(KEEL_LINALG_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_LINALG_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 set(KEEL_VMATH_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(KEEL_VMATH_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
+set(STEM_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(STEM_STATS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_SPECFUN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_SPECFUN_WITH_HIGHWAY ${NUMKIT_WITH_SIMD} CACHE BOOL "" FORCE)
 set(STEM_SPECFUN_WITH_THREADS ${NUMKIT_WITH_THREADS} CACHE BOOL "" FORCE)
 set(STEM_GEOM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_INTERP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(STEM_QUAD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(STEM_POLY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 if(NOT TARGET keel::keel)
     find_package(keel QUIET CONFIG)
@@ -262,6 +264,27 @@ if(NOT TARGET stem::poly)
     FetchContent_MakeAvailable(stem_poly)
 endif()
 
+if(NOT TARGET stem::stats)
+    find_package(stem_stats QUIET CONFIG)
+    if(TARGET stem::stem_stats AND NOT TARGET stem::stats)
+        add_library(stem::stats ALIAS stem::stem_stats)
+    endif()
+endif()
+if(NOT TARGET stem::stats)
+    set(STEM_STATS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/stats/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_STATS)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_STATS "${CMAKE_CURRENT_SOURCE_DIR}/../../../stemcpp/stats" CACHE PATH "Local stem_stats checkout")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../stemcpp/stats/CMakeLists.txt" AND NOT DEFINED FETCHCONTENT_SOURCE_DIR_STEM_STATS)
+        set(FETCHCONTENT_SOURCE_DIR_STEM_STATS "${CMAKE_CURRENT_SOURCE_DIR}/../../stemcpp/stats" CACHE PATH "Local stem_stats checkout")
+    endif()
+    FetchContent_Declare(
+        stem_stats
+        GIT_REPOSITORY https://github.com/stemcpp/stats.git
+        GIT_TAG        fb489762bead320ccf76e8012f6cee5d50fe4be1
+    )
+    FetchContent_MakeAvailable(stem_stats)
+endif()
+
 set(NUMKIT_OPS_SOURCES
     src/rng/matlab_mt19937.cpp
     src/rng/rng.cpp
@@ -323,7 +346,7 @@ target_include_directories(numkit_ops
 )
 
 target_link_libraries(numkit_ops
-    PUBLIC numkit_value keel::random keel::linalg keel::vmath stem::specfun stem::geom stem::interp stem::quad stem::poly
+    PUBLIC numkit_value keel::random keel::linalg keel::vmath stem::specfun stem::geom stem::interp stem::quad stem::poly stem::stats
     PRIVATE hwy hwy_contrib
 )
 

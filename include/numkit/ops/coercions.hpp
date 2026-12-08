@@ -202,9 +202,10 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     if (t == ValueType::STRING) {
         const keel::String sv = v.toString(mr);
         Value out = Value::matrixUninit(1u, sv.size(), ValueType::DOUBLE, mr);
-        keel::f64 *od = out.doubleDataMut();
-        for (keel::usize i = 0u; i < sv.size(); ++i)
-            od[i] = keel::as<keel::f64>(keel::as<keel::u8>(sv.data()[i]));
+        if (!sv.empty()) {
+            keel::vmath::convert<keel::u8, keel::f64>(
+                reinterpret_cast<const keel::u8 *>(sv.data()), out.doubleDataMut(), sv.size());
+        }
         return out;
     }
     return widenToFloat64(v, mr);
@@ -220,8 +221,7 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
         if (n > 0u) {
             keel::ArenaTemp scratch = keel::get_scratch(mr);
             const auto src = v.viewComplex(scratch);
-            keel::c64 *dst = out.complexDataMut();
-            for (keel::usize i = 0u; i < n; ++i) dst[i] = src[i] * factor;
+            keel::vmath::scale<keel::c64>(src.data(), factor, out.complexDataMut(), n);
         }
         return out;
     }
@@ -229,8 +229,7 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     if (n > 0u) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         const auto src = v.viewDouble(scratch);
-        keel::f64 *dst = out.doubleDataMut();
-        for (keel::usize i = 0u; i < n; ++i) dst[i] = src[i] * factor;
+        keel::vmath::scale<keel::f64>(src.data(), factor, out.doubleDataMut(), n);
     }
     return out;
 }
@@ -266,11 +265,9 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     }
     if (targetType == ValueType::CHAR) {
         Value r = Value::forDimsUninit(d.dims(), ValueType::CHAR, mr);
-        char *dst = r.charDataMut();
         keel::ArenaTemp scratch = keel::get_scratch(mr);
         const auto dv = d.viewDouble(scratch);
-        for (keel::usize i = 0u; i < n; ++i)
-            dst[i] = keel::as<char>(keel::as<keel::i32>(dv[i]));
+        keel::vmath::convert_f64_to_char_trunc(dv.data(), r.charDataMut(), n);
         return r;
     }
     return Value::convertSaturateRound(d, targetType, mr);

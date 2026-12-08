@@ -3,6 +3,7 @@
 #include <keel/core.h>
 #include <keel/tuple.h>
 #include <keel/algo.h>
+#include <keel/bits.h>
 #include <keel/format.h>
 #include <keel/memory.h>
 #include <keel/ref.h>
@@ -20,7 +21,6 @@
 
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
-#include <numkit/ops/rows_helpers.hpp>
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/coercions.hpp>
 #include <numkit/ops/la_solve.hpp>
@@ -67,8 +67,8 @@ void cumIntegerScanInto(const Value &x, T *dst, keel::usize strideD, keel::usize
             dst[i] = cur;
         } else {
             const T prev = dst[i - strideD];
-            dst[i] = isProd ? numkit::saturateMul<T>(prev, cur)
-                            : numkit::saturateAdd<T>(prev, cur);
+            dst[i] = isProd ? keel::sat_mul<T>(prev, cur)
+                            : keel::sat_add<T>(prev, cur);
         }
     }
 }
@@ -328,20 +328,11 @@ void diffOnceIntegerT(const T *src, T *dst, const Dims &srcDims, keel::i32 d)
     keel::usize outerCount = 1;
     for (keel::i32 i = d; i < nd; ++i) outerCount *= srcDims.dim(i);
     const keel::usize outSliceLen = sliceLen - 1;
-    auto sub = [](T a, T b) -> T {
-        if constexpr (keel::IsSame<T, keel::i64>) {
-            if (b < 0 && a > keel::Limits<keel::i64>::kMax + b) return keel::Limits<keel::i64>::kMax;
-            if (b > 0 && a < keel::Limits<keel::i64>::kMin + b) return keel::Limits<keel::i64>::kMin;
-            return a - b;
-        } else {
-            return numkit::saturateSub<T>(a, b);
-        }
-    };
     if (innerStride == 1) {
         for (keel::usize o = 0; o < outerCount; ++o) {
             const T *s = src + o * sliceLen;
             T *t = dst + o * outSliceLen;
-            for (keel::usize k = 0; k < outSliceLen; ++k) t[k] = sub(s[k + 1], s[k]);
+            for (keel::usize k = 0; k < outSliceLen; ++k) t[k] = keel::sat_sub<T>(s[k + 1], s[k]);
         }
     } else {
         for (keel::usize o = 0; o < outerCount; ++o)
@@ -350,8 +341,8 @@ void diffOnceIntegerT(const T *src, T *dst, const Dims &srcDims, keel::i32 d)
                 const keel::usize dstBase = o * innerStride * outSliceLen + b;
                 for (keel::usize k = 0; k < outSliceLen; ++k)
                     dst[dstBase + k * innerStride] =
-                        sub(src[srcBase + (k + 1) * innerStride],
-                            src[srcBase + k * innerStride]);
+                        keel::sat_sub<T>(src[srcBase + (k + 1) * innerStride],
+                                         src[srcBase + k * innerStride]);
             }
     }
 }

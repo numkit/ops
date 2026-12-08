@@ -26,6 +26,7 @@
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/format.h>
+#include <keel/vmath.h>
 #include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/value_factory.hpp>
 
@@ -296,21 +297,10 @@ inline keel::i32 resolveDim(const Value &x, keel::i32 explicitDim, const char *f
     return firstNonSingletonDim(x);
 }
 
-// Compact NaN-free elements to the front of [data, data+n). Returns the
-// new count k (0 <= k <= n). Used by nan* reductions: after compacting
-// they call the regular reduction kernel on [data, data+k) and decide
-// what to return when k == 0 (which depends on the function — nansum
-// returns 0, nanmean/nanvar/nanstd/nanmedian/nanmax/nanmin return NaN).
+// Compact NaN-free elements to the front of [data, data+n). Returns new count k.
 inline keel::usize compactNonNan(keel::f64 *data, keel::usize n)
 {
-    keel::usize w = 0;
-    for (keel::usize i = 0; i < n; ++i) {
-        if (!keel::is_nan(data[i])) {
-            if (w != i) data[w] = data[i];
-            ++w;
-        }
-    }
-    return w;
+    return keel::vmath::compact_non_nan(data, n);
 }
 
 } // namespace numkit::ops

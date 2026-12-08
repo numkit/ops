@@ -2,6 +2,7 @@
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/atomic.h>
+#include <keel/bits.h>
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/format.h>
@@ -413,7 +414,7 @@ Value mrdivide(const Value &a, const Value &b, keel::Allocator *mr)
     // rejects as a separate integer-linear-algebra class — fall through
     // to matrixSolve's gate instead of silently dividing elementwise.
     if (a.isScalar() || b.isScalar()) {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateDiv(x, y); }, p);
+        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return keel::sat_div_round(x, y); }, p);
         if (!r.isUnset()) return r;
     }
     if (b.isScalar()) {

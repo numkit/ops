@@ -2,6 +2,7 @@
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/atomic.h>
+#include <keel/bits.h>
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/format.h>
@@ -52,22 +53,22 @@ Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp 
     validateBroadcastDimsOrThrow(a, b, outD, "line 332");
     if (outD.numel() == 0u)
         return createForDims(outD, ValueType::DOUBLE, p);
-    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    const auto cb = coalesceValueBroadcast(a.dims(), b.dims(), outD);
     if (cb.ndim <= 2) {
         keel::usize outR = 1u, outC = 1u;
         keel::usize effAR = 1u, effAC = 1u;
         keel::usize effBR = 1u, effBC = 1u;
         if (cb.ndim == 1) {
             outR  = cb.dim[0];
-            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
-            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+            effAR = (cb.stride_a[0] == 1u) ? outR : 1u;
+            effBR = (cb.stride_b[0] == 1u) ? outR : 1u;
         } else if (cb.ndim == 2) {
             outR  = cb.dim[0];
             outC  = cb.dim[1];
-            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
-            effAC = (cb.strideA[1] == 0u) ? 1u : outC;
-            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
-            effBC = (cb.strideB[1] == 0u) ? 1u : outC;
+            effAR = (cb.stride_a[0] == 1u) ? outR : 1u;
+            effAC = (cb.stride_a[1] == 0u) ? 1u : outC;
+            effBR = (cb.stride_b[0] == 1u) ? outR : 1u;
+            effBC = (cb.stride_b[1] == 0u) ? 1u : outC;
         }
         auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
         ops::detail::broadcastDoubleLoop(op, a.doubleData(), effAR, effAC,
@@ -76,9 +77,9 @@ Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp 
         return r;
     }
     auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
-    runCoalescedBroadcast(a.doubleData(), a.dims(),
-                          b.doubleData(), b.dims(),
-                          r.doubleDataMut(), outD, scalarOp);
+    runValueBroadcast(a.doubleData(), a.dims(),
+                      b.doubleData(), b.dims(),
+                      r.doubleDataMut(), outD, scalarOp);
     return r;
 }
 
@@ -159,7 +160,7 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
     validateBroadcastDimsOrThrow(a, b, outD, "line 454");
     if (outD.numel() == 0u)
         return createForDims(outD, outSingle ? ValueType::SINGLE : ValueType::DOUBLE, p);
-    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    const auto cb = coalesceValueBroadcast(a.dims(), b.dims(), outD);
     auto r = createForDimsUninit(outD, ValueType::COMPLEX, p);
     if (outSingle) r.setSingleComplex(true);
 
@@ -169,15 +170,15 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
         keel::usize effBR = 1u, effBC = 1u;
         if (cb.ndim == 1) {
             outR  = cb.dim[0];
-            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
-            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+            effAR = (cb.stride_a[0] == 1u) ? outR : 1u;
+            effBR = (cb.stride_b[0] == 1u) ? outR : 1u;
         } else if (cb.ndim == 2) {
             outR  = cb.dim[0];
             outC  = cb.dim[1];
-            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
-            effAC = (cb.strideA[1] == 0u) ? 1u : outC;
-            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
-            effBC = (cb.strideB[1] == 0u) ? 1u : outC;
+            effAR = (cb.stride_a[0] == 1u) ? outR : 1u;
+            effAC = (cb.stride_a[1] == 0u) ? 1u : outC;
+            effBR = (cb.stride_b[0] == 1u) ? outR : 1u;
+            effBC = (cb.stride_b[1] == 0u) ? 1u : outC;
         }
         const bool anyImag = ops::detail::broadcastComplexLoop(
             op, pa, ta, effAR, effAC, pb, tb, effBR, effBC, r.complexDataMut(), outR, outC);
@@ -188,8 +189,8 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
 
     // Rank >= 3 non-coalescing N-D broadcast: parallel outer slices + SIMD inner span!
     const keel::usize D0   = cb.dim[0];
-    const keel::usize stA0 = cb.strideA[0];
-    const keel::usize stB0 = cb.strideB[0];
+    const keel::usize stA0 = cb.stride_a[0];
+    const keel::usize stB0 = cb.stride_b[0];
     keel::usize outerSlices = 1u;
     for (keel::i32 k = 1; k < cb.ndim; ++k) outerSlices *= cb.dim[k];
     keel::c64 *dst = r.complexDataMut();
@@ -208,8 +209,8 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
             }
             keel::usize aBase = 0u, bBase = 0u;
             for (keel::i32 k = 1; k < cb.ndim; ++k) {
-                aBase += coord[k] * cb.strideA[k];
-                bBase += coord[k] * cb.strideB[k];
+                aBase += coord[k] * cb.stride_a[k];
+                bBase += coord[k] * cb.stride_b[k];
             }
             for (keel::usize s = s0; s < s1; ++s) {
                 if (ops::detail::complexSpanLoop(op,
@@ -220,13 +221,13 @@ Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinO
                 }
                 for (keel::i32 k = 1; k < cb.ndim; ++k) {
                     if (++coord[k] < cb.dim[k]) {
-                        aBase += cb.strideA[k];
-                        bBase += cb.strideB[k];
+                        aBase += cb.stride_a[k];
+                        bBase += cb.stride_b[k];
                         break;
                     }
                     coord[k] = 0u;
-                    aBase -= (cb.dim[k] - 1u) * cb.strideA[k];
-                    bBase -= (cb.dim[k] - 1u) * cb.strideB[k];
+                    aBase -= (cb.dim[k] - 1u) * cb.stride_a[k];
+                    bBase -= (cb.dim[k] - 1u) * cb.stride_b[k];
                 }
             }
             if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
@@ -284,7 +285,7 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
         return plus(a.isChar() ? ops::toDoubleArray(a, p) : a,
                     b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateAdd(x, y); }, p);
+        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return keel::sat_add(x, y); }, p);
         if (!r.isUnset()) return r;
     }
     throw Error("Unsupported types for +", 0, 0, "plus", "", "numkit:plus:unsupportedTypes");
@@ -309,7 +310,7 @@ Value minus(const Value &a, const Value &b, keel::Allocator *mr)
                                 [](keel::f64 x, keel::f64 y) { return x - y; }, p);
     }
     {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateSub(x, y); }, p);
+        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return keel::sat_sub(x, y); }, p);
         if (!r.isUnset()) return r;
     }
     throw Error("Unsupported types for -", 0, 0, "minus", "", "numkit:minus:unsupportedTypes");
@@ -334,7 +335,7 @@ Value times(const Value &a, const Value &b, keel::Allocator *mr)
                                 [](keel::f64 x, keel::f64 y) { return x * y; }, p);
     }
     {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateMul(x, y); }, p);
+        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return keel::sat_mul(x, y); }, p);
         if (!r.isUnset()) return r;
     }
     throw Error("Unsupported types for .*", 0, 0, "times", "", "numkit:times:unsupportedTypes");
@@ -360,7 +361,7 @@ Value rdivide(const Value &a, const Value &b, keel::Allocator *mr)
                                 [](keel::f64 x, keel::f64 y) { return x / y; }, p);
     }
     {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateDiv(x, y); }, p);
+        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return keel::sat_div_round(x, y); }, p);
         if (!r.isUnset()) return r;
     }
     throw Error("Unsupported types for ./", 0, 0, "rdivide", "",

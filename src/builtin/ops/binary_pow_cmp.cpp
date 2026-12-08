@@ -157,33 +157,33 @@ Value compareImpl(Cmp c, const Value &a, const Value &b, keel::Allocator *mr = n
     auto r = ops::createForDimsUninit(outD, ValueType::LOGICAL, mr);
     keel::u8 *dst = r.logicalDataMut();
     if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        runCoalescedBroadcast(a.doubleData(), a.dims(),
-                              b.doubleData(), b.dims(),
-                              dst, outD,
-                              [c](keel::f64 x, keel::f64 y) -> keel::u8 {
-                                  return applyCmp(c, x, y) ? 1u : 0u;
-                              });
+        runValueBroadcast(a.doubleData(), a.dims(),
+                          b.doubleData(), b.dims(),
+                          dst, outD,
+                          [c](keel::f64 x, keel::f64 y) -> keel::u8 {
+                              return applyCmp(c, x, y) ? 1u : 0u;
+                          });
         return r;
     }
     if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-        runCoalescedBroadcast(a.singleData(), a.dims(),
-                              b.singleData(), b.dims(),
-                              dst, outD,
-                              [c](keel::f32 x, keel::f32 y) -> keel::u8 {
-                                  return applyCmp(c, keel::as<keel::f64>(x), keel::as<keel::f64>(y)) ? 1u : 0u;
-                              });
+        runValueBroadcast(a.singleData(), a.dims(),
+                          b.singleData(), b.dims(),
+                          dst, outD,
+                          [c](keel::f32 x, keel::f32 y) -> keel::u8 {
+                              return applyCmp(c, keel::as<keel::f64>(x), keel::as<keel::f64>(y)) ? 1u : 0u;
+                          });
         return r;
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     const auto av = a.viewDouble(scratch);
     const auto bv = b.viewDouble(scratch);
-    runCoalescedBroadcast(av.data(), a.dims(),
-                          bv.data(), b.dims(),
-                          dst, outD,
-                          [c](keel::f64 x, keel::f64 y) -> keel::u8 {
-                              return applyCmp(c, x, y) ? 1u : 0u;
-                          });
+    runValueBroadcast(av.data(), a.dims(),
+                      bv.data(), b.dims(),
+                      dst, outD,
+                      [c](keel::f64 x, keel::f64 y) -> keel::u8 {
+                          return applyCmp(c, x, y) ? 1u : 0u;
+                      });
     return r;
 }
 
@@ -277,12 +277,12 @@ Value logicalBinary(const char *opName, Op op,
         return r;
     const auto aa = viewLogicalChecked(a, scratch);
     const auto bb = viewLogicalChecked(b, scratch);
-    runCoalescedBroadcast(aa.data(), a.dims(),
-                          bb.data(), b.dims(),
-                          r.logicalDataMut(), outD,
-                          [&op](keel::u8 x, keel::u8 y) -> keel::u8 {
-                              return op(x != 0u, y != 0u) ? 1u : 0u;
-                          });
+    runValueBroadcast(aa.data(), a.dims(),
+                      bb.data(), b.dims(),
+                      r.logicalDataMut(), outD,
+                      [&op](keel::u8 x, keel::u8 y) -> keel::u8 {
+                          return op(x != 0u, y != 0u) ? 1u : 0u;
+                      });
     return r;
 }
 

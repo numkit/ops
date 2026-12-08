@@ -12,6 +12,7 @@
 #include <keel/math.h>
 #include <keel/radix_sort.h>
 #include <keel/string.h>
+#include <keel/vmath.h>
 #include <numkit/ops/parallel_for.hpp>
 #include <numkit/builtin/elmat.hpp>
 
@@ -20,7 +21,6 @@
 
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/reductions.hpp>
-#include <numkit/ops/rows_helpers.hpp>
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/blas1.hpp>
 #include <numkit/ops/blas2.hpp>
@@ -139,15 +139,14 @@ sortRowsImpl(const Value &x, const keel::i32 *cols, keel::usize nCols, keel::All
     const keel::f64 *src = m.doubleData();
     keel::stable_sort(perm.begin(), perm.end(),
         [&](keel::usize a, keel::usize b) {
-            return numkit::ops::rowLexCmpByCols(src, C, R, a, b,
-                                                sortKeys.data(), sortKeys.size()) < 0;
+            return keel::vmath::cmp_rows_by_keys_colmajor(
+                src, R, C, a, b, sortKeys.data(), sortKeys.size()) < 0;
         });
 
-    auto sorted = numkit::ops::collectRowsByIndex(m, perm.data(), perm.size(), mr);
-    auto idx = Value::matrix(R, 1, ValueType::DOUBLE, mr);
-    keel::f64 *idxP = idx.doubleDataMut();
-    for (keel::usize i = 0; i < R; ++i)
-        idxP[i] = keel::as<keel::f64>(perm[i] + 1);
+    auto sorted = Value::matrixUninit(R, C, ValueType::DOUBLE, mr);
+    keel::vmath::gather_rows_colmajor(src, R, C, perm.data(), R, sorted.doubleDataMut());
+    auto idx = Value::matrixUninit(R, 1, ValueType::DOUBLE, mr);
+    keel::vmath::indices_0_to_1_f64(perm.data(), idx.doubleDataMut(), R);
     return keel::make_tuple(keel::move(sorted), keel::move(idx));
 }
 

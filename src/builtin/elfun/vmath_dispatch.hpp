@@ -322,14 +322,14 @@ inline Value runVmathBroadcastTyped(const Value &aShape, const T *pa,
     validateBroadcastDimsOrThrow(aShape, bShape, outD, "line 265");
     Value r = createForDimsUninit(outD, outVT, mr);
     T *dst = static_cast<T *>(r.rawDataMut());
-    const CoalescedBroadcastND cb = coalesceBroadcastND(aShape.dims(), bShape.dims(), outD);
+    const auto cb = coalesceValueBroadcast(aShape.dims(), bShape.dims(), outD);
     if (cb.ndim == 0) {
         binFn(pa, pb, dst, 1u);
         return r;
     }
     const keel::usize N0  = cb.dim[0];
-    const keel::usize sA0 = cb.strideA[0];
-    const keel::usize sB0 = cb.strideB[0];
+    const keel::usize sA0 = cb.stride_a[0];
+    const keel::usize sB0 = cb.stride_b[0];
     if (cb.ndim == 1) {
         if (N0 >= kVmathBroadcastParThreshold) {
             numkit::detail::parallel_for(N0, kVmathBroadcastParThreshold,
@@ -344,8 +344,8 @@ inline Value runVmathBroadcastTyped(const Value &aShape, const T *pa,
     }
     if (cb.ndim == 2) {
         const keel::usize N1  = cb.dim[1];
-        const keel::usize sA1 = cb.strideA[1];
-        const keel::usize sB1 = cb.strideB[1];
+        const keel::usize sA1 = cb.stride_a[1];
+        const keel::usize sB1 = cb.stride_b[1];
         const keel::usize total = N0 * N1;
         const keel::usize thresh = (total >= kVmathBroadcastParThreshold && N1 >= 2u) ? 2u : (N1 + 1u);
         numkit::detail::parallel_for(N1, thresh,
@@ -371,18 +371,18 @@ inline Value runVmathBroadcastTyped(const Value &aShape, const T *pa,
                 const keel::usize idx = rem % cb.dim[k];
                 rem /= cb.dim[k];
                 coords[k] = idx;
-                aOff += idx * cb.strideA[k];
-                bOff += idx * cb.strideB[k];
+                aOff += idx * cb.stride_a[k];
+                bOff += idx * cb.stride_b[k];
             }
             for (keel::usize u = u0; u < u1; ++u) {
                 runVmathSpan<T>(binFn, pa + aOff, sA0, pb + bOff, sB0, dst + u * N0, N0);
                 for (keel::i32 k = 1; k < cb.ndim; ++k) {
                     ++coords[k];
-                    aOff += cb.strideA[k];
-                    bOff += cb.strideB[k];
+                    aOff += cb.stride_a[k];
+                    bOff += cb.stride_b[k];
                     if (coords[k] < cb.dim[k]) break;
-                    aOff -= coords[k] * cb.strideA[k];
-                    bOff -= coords[k] * cb.strideB[k];
+                    aOff -= coords[k] * cb.stride_a[k];
+                    bOff -= coords[k] * cb.stride_b[k];
                     coords[k] = 0u;
                 }
             }

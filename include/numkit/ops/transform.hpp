@@ -171,10 +171,7 @@ inline void applyUpperComplementInPlace(Value &y) noexcept
 {
     if (y.type() != ValueType::DOUBLE) return;
     keel::f64 *d = y.doubleDataMut();
-    const keel::usize n = y.numel();
-    for (keel::usize i = 0u; i < n; ++i) {
-        if (!keel::is_nan(d[i])) d[i] = 1.0 - d[i];
-    }
+    keel::vmath::scalar_sub<keel::f64>(1.0, d, d, y.numel());
 }
 
 } // namespace numkit::ops

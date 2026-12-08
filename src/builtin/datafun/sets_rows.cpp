@@ -13,10 +13,10 @@
 #include <keel/math.h>
 #include <keel/memory.h>
 #include <keel/tuple.h>
+#include <keel/vmath.h>
 #include <numkit/builtin/datafun.hpp>
 #include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
-#include <numkit/ops/rows_helpers.hpp>
 #include <numkit/value/argcheck.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
@@ -26,13 +26,6 @@ namespace numkit::builtin {
 namespace {
 
 using RowKey = keel::Array<keel::f64>;
-
-inline bool rowHasNan(const keel::f64 *p, keel::usize cols, keel::usize rows, keel::usize r)
-{
-    for (keel::usize c = 0; c < cols; ++c)
-        if (keel::is_nan(p[c * rows + r])) return true;
-    return false;
-}
 
 inline RowKey extractRow(const keel::f64 *p, keel::usize cols, keel::usize rows,
                          keel::usize r, keel::Allocator *alloc)
@@ -46,16 +39,24 @@ inline RowKey extractRow(const keel::f64 *p, keel::usize cols, keel::usize rows,
     return k;
 }
 
-inline keel::i32 rowLexCmp(const keel::f64 *p, keel::usize cols, keel::usize rows,
-                           keel::usize a, keel::usize b)
+inline Value gatherRowsMatrix(const Value &x, const keel::usize *origRows,
+                              keel::usize nRows, keel::Allocator *mr)
 {
-    for (keel::usize c = 0; c < cols; ++c) {
-        const keel::f64 av = p[c * rows + a];
-        const keel::f64 bv = p[c * rows + b];
-        if (av < bv) return -1;
-        if (av > bv) return  1;
+    const keel::usize rows = x.dims().rows();
+    const keel::usize cols = x.dims().cols();
+    Value r = Value::matrixUninit(nRows, cols, ValueType::DOUBLE, mr);
+    keel::vmath::gather_rows_colmajor(
+        x.doubleData(), rows, cols, origRows, nRows, r.doubleDataMut());
+    return r;
+}
+
+inline Value colIndicesFrom0Based(keel::ArrayRef<keel::usize> idx0, keel::Allocator *mr)
+{
+    Value col = Value::matrixUninit(idx0.size(), 1u, ValueType::DOUBLE, mr);
+    if (!idx0.empty()) {
+        keel::vmath::indices_0_to_1_f64(idx0.data(), col.doubleDataMut(), idx0.size());
     }
-    return 0;
+    return col;
 }
 
 inline Value emptyRowsResult(keel::usize cols, keel::Allocator *alloc)
@@ -152,14 +153,14 @@ void setOpRowsImpl(const Value &aIn, const Value &bIn, RowsOpKind kind, const ch
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::HashMap<RowKey, keel::usize> bset(scratch.allocator());
     for (keel::usize r = 0; r < br; ++r)
-        if (!rowHasNan(bd, bc, br, r))
+        if (!keel::vmath::row_has_nan_colmajor(bd, br, bc, r))
             bset.try_insert(extractRow(bd, bc, br, r, scratch.allocator()), r + 1);
 
     keel::HashSet<RowKey> seen(scratch.allocator());
     auto nonNan = keel::Array<keel::usize>(scratch.allocator());
     auto nanIdx = keel::Array<keel::usize>(scratch.allocator());
     for (keel::usize r = 0; r < ar; ++r) {
-        if (rowHasNan(ad, ac, ar, r)) {
+        if (keel::vmath::row_has_nan_colmajor(ad, ar, ac, r)) {
             if (!wantInB) nanIdx.push_back(r);
             continue;
         }
@@ -168,13 +169,12 @@ void setOpRowsImpl(const Value &aIn, const Value &bIn, RowsOpKind kind, const ch
         if (seen.insert(keel::move(key))) nonNan.push_back(r);
     }
     keel::sort(nonNan.begin(), nonNan.end(),
-               [ad, ac, ar](keel::usize a, keel::usize b) { return rowLexCmp(ad, ac, ar, a, b) < 0; });
+               [ad, ac, ar](keel::usize a, keel::usize b) {
+                   return keel::vmath::cmp_rows_colmajor(ad, ar, ac, a, b) < 0;
+               });
     nonNan.append(nanIdx);
     if (outs.size() >= 2) {
-        keel::Array<keel::f64> iaVec(nonNan.size(), scratch.allocator());
-        for (keel::usize i = 0; i < nonNan.size(); ++i)
-            iaVec[i] = keel::as<keel::f64>(nonNan[i] + 1);
-        outs[1] = makeColVec(iaVec);
+        outs[1] = colIndicesFrom0Based(nonNan.as_ref(), mr);
     }
     if (wantInB && outs.size() >= 3) {
         keel::Array<keel::f64> ibVec(nonNan.size(), scratch.allocator());
@@ -186,7 +186,7 @@ void setOpRowsImpl(const Value &aIn, const Value &bIn, RowsOpKind kind, const ch
     }
     Value res = nonNan.empty()
         ? emptyRowsResult(cols, mr)
-        : numkit::ops::collectRowsByIndex(A, nonNan.data(), nonNan.size(), mr);
+        : gatherRowsMatrix(A, nonNan.data(), nonNan.size(), mr);
     outs[0] = ops::narrowDoubleToType(keel::move(res), outType, mr);
 }
 
@@ -210,21 +210,21 @@ Value uniqueRows(const Value &xIn, bool stable, keel::Allocator *alloc)
         seen.reserve(rows);
         keel::Array<keel::usize> uniqRows(scratch.allocator());
         for (keel::usize r = 0; r < rows; ++r) {
-            if (rowHasNan(src, cols, rows, r)) {
+            if (keel::vmath::row_has_nan_colmajor(src, rows, cols, r)) {
                 uniqRows.push_back(r);
             } else if (seen.try_insert(extractRow(src, cols, rows, r, scratch.allocator()), r).inserted) {
                 uniqRows.push_back(r);
             }
         }
         return ops::narrowDoubleToType(
-            numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc);
+            gatherRowsMatrix(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc);
     }
 
     keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
     firstIdx.reserve(rows);
     keel::Array<keel::usize> nanRows(scratch.allocator());
     for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
+        if (keel::vmath::row_has_nan_colmajor(src, rows, cols, r)) {
             nanRows.push_back(r);
         } else {
             firstIdx.try_insert(extractRow(src, cols, rows, r, scratch.allocator()), r);
@@ -236,12 +236,12 @@ Value uniqueRows(const Value &xIn, bool stable, keel::Allocator *alloc)
     for (const auto &entry : firstIdx) uniqRows.push_back(entry.value);
     keel::sort(uniqRows.begin(), uniqRows.end(),
                [src, cols, rows](keel::usize a, keel::usize b) {
-                   return rowLexCmp(src, cols, rows, a, b) < 0;
+                   return keel::vmath::cmp_rows_colmajor(src, rows, cols, a, b) < 0;
                });
     uniqRows.append(nanRows);
 
     return ops::narrowDoubleToType(
-        numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc);
+        gatherRowsMatrix(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc);
 }
 
 keel::Tuple<Value, Value, Value>
@@ -268,7 +268,7 @@ uniqueRowsWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator 
         posByKey.reserve(rows);
         keel::Array<keel::usize> uniqRows(scratch.allocator());
         for (keel::usize r = 0; r < rows; ++r) {
-            if (rowHasNan(src, cols, rows, r)) {
+            if (keel::vmath::row_has_nan_colmajor(src, rows, cols, r)) {
                 posByNanRow.put(r, uniqRows.size());
                 uniqRows.push_back(r);
             } else if (posByKey.try_insert(extractRow(src, cols, rows, r, scratch.allocator()),
@@ -280,28 +280,23 @@ uniqueRowsWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator 
         auto icCol = Value::matrix(rows, 1, ValueType::DOUBLE, alloc);
         keel::f64 *ic = icCol.doubleDataMut();
         for (keel::usize r = 0; r < rows; ++r) {
-            const keel::usize pos = rowHasNan(src, cols, rows, r)
+            const keel::usize pos = keel::vmath::row_has_nan_colmajor(src, rows, cols, r)
                 ? *posByNanRow.get(r)
                 : *posByKey.get(extractRow(src, cols, rows, r, scratch.allocator()));
             ic[r] = keel::as<keel::f64>(pos + 1);
         }
 
-        auto iaCol = Value::matrix(uniqRows.size(), 1, ValueType::DOUBLE, alloc);
-        keel::f64 *ia = iaCol.doubleDataMut();
-        for (keel::usize i = 0; i < uniqRows.size(); ++i)
-            ia[i] = keel::as<keel::f64>(uniqRows[i] + 1);
-
         return keel::make_tuple(
             ops::narrowDoubleToType(
-                numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc),
-            keel::move(iaCol), keel::move(icCol));
+                gatherRowsMatrix(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc),
+            colIndicesFrom0Based(uniqRows.as_ref(), alloc), keel::move(icCol));
     }
 
     keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
     firstIdx.reserve(rows);
     keel::Array<keel::usize> nanRowOrder(scratch.allocator());
     for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
+        if (keel::vmath::row_has_nan_colmajor(src, rows, cols, r)) {
             nanRowOrder.push_back(r);
         } else if (last) {
             firstIdx.put(extractRow(src, cols, rows, r, scratch.allocator()), r);
@@ -315,7 +310,7 @@ uniqueRowsWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator 
     for (const auto &entry : firstIdx) uniqRows.push_back(entry.value);
     keel::sort(uniqRows.begin(), uniqRows.end(),
                [src, cols, rows](keel::usize a, keel::usize b) {
-                   return rowLexCmp(src, cols, rows, a, b) < 0;
+                   return keel::vmath::cmp_rows_colmajor(src, rows, cols, a, b) < 0;
                });
     const keel::usize nanRankBase = uniqRows.size();
     uniqRows.append(nanRowOrder);
@@ -329,7 +324,7 @@ uniqueRowsWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator 
     keel::f64 *ic = icCol.doubleDataMut();
     keel::usize nanSeen = 0;
     for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
+        if (keel::vmath::row_has_nan_colmajor(src, rows, cols, r)) {
             ic[r] = keel::as<keel::f64>(nanRankBase + nanSeen + 1);
             ++nanSeen;
         } else {
@@ -337,15 +332,10 @@ uniqueRowsWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator 
         }
     }
 
-    auto iaCol = Value::matrix(uniqRows.size(), 1, ValueType::DOUBLE, alloc);
-    keel::f64 *ia = iaCol.doubleDataMut();
-    for (keel::usize i = 0; i < uniqRows.size(); ++i)
-        ia[i] = keel::as<keel::f64>(uniqRows[i] + 1);
-
     return keel::make_tuple(
         ops::narrowDoubleToType(
-            numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc),
-        keel::move(iaCol), keel::move(icCol));
+            gatherRowsMatrix(x, uniqRows.data(), uniqRows.size(), alloc), origType, alloc),
+        colIndicesFrom0Based(uniqRows.as_ref(), alloc), keel::move(icCol));
 }
 
 keel::Pair<Value, Value>
@@ -377,12 +367,12 @@ ismemberRows(const Value &aIn, const Value &bIn, bool wantLoc, keel::Allocator *
     if (br > 0) {
         const keel::f64 *bd = B.doubleData();
         for (keel::usize r = 0; r < br; ++r)
-            if (!rowHasNan(bd, bc, br, r))
+            if (!keel::vmath::row_has_nan_colmajor(bd, br, bc, r))
                 bmap.try_insert(extractRow(bd, bc, br, r, scratch.allocator()),
                                 keel::as<keel::f64>(r + 1));
     }
     for (keel::usize r = 0; r < ar; ++r) {
-        if (rowHasNan(ad, ac, ar, r)) {
+        if (keel::vmath::row_has_nan_colmajor(ad, ar, ac, r)) {
             tfd[r] = 0;
             if (lo) lo[r] = 0.0;
             continue;
@@ -450,10 +440,10 @@ void setxorRows(const Value &aIn, const Value &bIn, keel::MutArrayRef<Value> out
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::HashSet<RowKey> aset(scratch.allocator()), bset(scratch.allocator());
     for (keel::usize r = 0; r < ar; ++r)
-        if (!rowHasNan(cdp, cols, nr, r))
+        if (!keel::vmath::row_has_nan_colmajor(cdp, nr, cols, r))
             aset.insert(extractRow(cdp, cols, nr, r, scratch.allocator()));
     for (keel::usize r = 0; r < br; ++r)
-        if (!rowHasNan(cdp, cols, nr, ar + r))
+        if (!keel::vmath::row_has_nan_colmajor(cdp, nr, cols, ar + r))
             bset.insert(extractRow(cdp, cols, nr, ar + r, scratch.allocator()));
 
     keel::HashSet<RowKey> seen(scratch.allocator());
@@ -461,14 +451,16 @@ void setxorRows(const Value &aIn, const Value &bIn, keel::MutArrayRef<Value> out
     auto nanIdx = keel::Array<keel::usize>(scratch.allocator());
     for (keel::usize ci = 0; ci < nr; ++ci) {
         const bool fromA = (ci < ar);
-        if (rowHasNan(cdp, cols, nr, ci)) { nanIdx.push_back(ci); continue; }
+        if (keel::vmath::row_has_nan_colmajor(cdp, nr, cols, ci)) { nanIdx.push_back(ci); continue; }
         RowKey key = extractRow(cdp, cols, nr, ci, scratch.allocator());
         const auto &other = fromA ? bset : aset;
         if (other.contains(key)) continue;
         if (seen.insert(keel::move(key))) nonNan.push_back(ci);
     }
     keel::sort(nonNan.begin(), nonNan.end(),
-               [cdp, cols, nr](keel::usize a, keel::usize b) { return rowLexCmp(cdp, cols, nr, a, b) < 0; });
+               [cdp, cols, nr](keel::usize a, keel::usize b) {
+                   return keel::vmath::cmp_rows_colmajor(cdp, nr, cols, a, b) < 0;
+               });
     nonNan.append(nanIdx);
     if (outs.size() >= 2) {
         keel::Array<keel::f64> iaVec(scratch.allocator()), ibVec(scratch.allocator());
@@ -481,7 +473,7 @@ void setxorRows(const Value &aIn, const Value &bIn, keel::MutArrayRef<Value> out
     }
     Value res = nonNan.empty()
         ? emptyRowsResult(cols, mr)
-        : numkit::ops::collectRowsByIndex(combined, nonNan.data(), nonNan.size(), mr);
+        : gatherRowsMatrix(combined, nonNan.data(), nonNan.size(), mr);
     outs[0] = ops::narrowDoubleToType(keel::move(res), outType, mr);
 }
 

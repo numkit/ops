@@ -1,6 +1,7 @@
 // src/builtin/src/ops/unary_ops.cpp
 
 #include <keel/arena.h>
+#include <keel/bits.h>
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/memory.h>
@@ -112,10 +113,10 @@ Value uminus(const Value &x, keel::Allocator *mr)
         return unaryTyped<keel::f32>(x, ValueType::SINGLE, [](keel::f32 v) { return -v; }, p);
     if (isIntegerType(x.type())) {
         switch (x.type()) {
-        case ValueType::INT8:   return unaryTyped<keel::i8>(x, x.type(),  [](keel::i8 v)   { return saturateNeg(v); }, p);
-        case ValueType::INT16:  return unaryTyped<keel::i16>(x, x.type(), [](keel::i16 v)  { return saturateNeg(v); }, p);
-        case ValueType::INT32:  return unaryTyped<keel::i32>(x, x.type(), [](keel::i32 v)  { return saturateNeg(v); }, p);
-        case ValueType::INT64:  return unaryTyped<keel::i64>(x, x.type(), [](keel::i64 v)  { return saturateNeg(v); }, p);
+        case ValueType::INT8:   return unaryTyped<keel::i8>(x, x.type(),  [](keel::i8 v)   { return keel::sat_neg(v); }, p);
+        case ValueType::INT16:  return unaryTyped<keel::i16>(x, x.type(), [](keel::i16 v)  { return keel::sat_neg(v); }, p);
+        case ValueType::INT32:  return unaryTyped<keel::i32>(x, x.type(), [](keel::i32 v)  { return keel::sat_neg(v); }, p);
+        case ValueType::INT64:  return unaryTyped<keel::i64>(x, x.type(), [](keel::i64 v)  { return keel::sat_neg(v); }, p);
         case ValueType::UINT8:  return unaryTyped<keel::u8>(x, x.type(), [](keel::u8)    { return keel::u8(0); },    p);
         case ValueType::UINT16: return unaryTyped<keel::u16>(x, x.type(),[](keel::u16)   { return keel::u16(0); },   p);
         case ValueType::UINT32: return unaryTyped<keel::u32>(x, x.type(),[](keel::u32)   { return keel::u32(0); },   p);
