@@ -235,4 +235,59 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     return out;
 }
 
+/// Narrow a DOUBLE (or promoted) Value back to `targetType` (`DOUBLE`, `SINGLE`, `LOGICAL`, `CHAR`, or `INT8..UINT64`).
+[[nodiscard]] inline Value narrowDoubleToType(const Value &d, ValueType targetType,
+                                              keel::Allocator *mr = nullptr)
+{
+    if (d.isComplex())
+        return (targetType == ValueType::SINGLE) ? narrowDoubleToSingle(d, mr) : d;
+    if (d.type() == targetType || targetType == ValueType::DOUBLE)
+        return d;
+    if (targetType == ValueType::SINGLE)
+        return narrowDoubleToSingle(d, mr);
+    if (targetType != ValueType::LOGICAL && targetType != ValueType::CHAR
+        && !isIntegerType(targetType))
+        return d;
+    const keel::usize n = d.numel();
+    if (n == 0u)
+        return Value::forDims(d.dims(), targetType, mr);
+    if (targetType == ValueType::LOGICAL) {
+        if (d.isScalar())
+            return Value::logicalScalar(d.toScalar() != 0.0, mr);
+        Value r = Value::forDimsUninit(d.dims(), ValueType::LOGICAL, mr);
+        if (d.type() == ValueType::DOUBLE) {
+            keel::vmath::nonzero_to_u8<keel::f64>(d.doubleData(), r.logicalDataMut(), n);
+        } else {
+            keel::ArenaTemp scratch = keel::get_scratch(mr);
+            const auto dv = d.viewDouble(scratch);
+            keel::vmath::nonzero_to_u8<keel::f64>(dv.data(), r.logicalDataMut(), n);
+        }
+        return r;
+    }
+    if (targetType == ValueType::CHAR) {
+        Value r = Value::forDimsUninit(d.dims(), ValueType::CHAR, mr);
+        char *dst = r.charDataMut();
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        const auto dv = d.viewDouble(scratch);
+        for (keel::usize i = 0u; i < n; ++i)
+            dst[i] = keel::as<char>(keel::as<keel::i32>(dv[i]));
+        return r;
+    }
+    return Value::convertSaturateRound(d, targetType, mr);
+}
+
+/// Output class for binary set operations (`union` / `intersect` / `setdiff` / `setxor`) given operand classes.
+[[nodiscard]] constexpr ValueType preservedSetOpType(ValueType ta, ValueType tb) noexcept
+{
+    if (ta == ValueType::COMPLEX || tb == ValueType::COMPLEX)
+        return ValueType::COMPLEX;
+    if (ta == tb && (ta == ValueType::SINGLE || ta == ValueType::LOGICAL
+                     || ta == ValueType::CHAR || isIntegerType(ta)))
+        return ta;
+    if ((ta == ValueType::SINGLE || tb == ValueType::SINGLE)
+        && !isIntegerType(ta) && !isIntegerType(tb))
+        return ValueType::SINGLE;
+    return ValueType::DOUBLE;
+}
+
 } // namespace numkit::ops

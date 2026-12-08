@@ -33,21 +33,6 @@
 
 namespace numkit::builtin {
 
-namespace detail {
-
-Value logicalizeCumResult(const Value &d, keel::Allocator *mr)
-{
-    if (d.isScalar()) return Value::logicalScalar(d.toScalar() != 0.0, mr);
-    Value r = createLike(d, ValueType::LOGICAL, mr);
-    keel::u8 *dst = r.logicalDataMut();
-    const keel::f64 *src = d.doubleData();
-    const keel::usize n = d.numel();
-    for (keel::usize i = 0; i < n; ++i) dst[i] = (src[i] != 0.0) ? 1 : 0;
-    return r;
-}
-
-} // namespace detail
-
 namespace {
 
 template <typename T, typename Reader>
@@ -489,7 +474,7 @@ Value cumsum(const Value &x, keel::Allocator *mr)
     // reference engine promotes logical → double for cumsum (char/string error out and
     // keep doing so via the doubleData() path below — only logical is valid).
     if (x.isLogical())
-        return cumsum(toDoubleValue(x, mr), mr);
+        return cumsum(ops::toDoubleArray(x, mr), mr);
     if (x.isScalar()) {
         auto r = Value::matrix(x.dims().rows(), x.dims().cols(), ValueType::DOUBLE, mr);
         r.doubleDataMut()[0] = x.toScalar();
@@ -520,7 +505,7 @@ Value cumsum(const Value &x, keel::i32 dim, keel::Allocator *mr)
         return cumComplexAlongDim(x, dim <= 0 ? ops::firstNonSingletonDim(x) : dim,
                                   /*isProd=*/false, mr);
     if (x.isLogical())
-        return cumsum(toDoubleValue(x, mr), dim, mr);
+        return cumsum(ops::toDoubleArray(x, mr), dim, mr);
     if (dim <= 0) return cumsum(x, mr);
     if (x.dims().isVector() || x.isScalar()) return cumsum(x, mr);
 
@@ -628,19 +613,16 @@ Value cumprod(const Value &x, keel::i32 dim, keel::Allocator *mr)
         return cumComplexAlongDim(x, dim <= 0 ? ops::firstNonSingletonDim(x) : dim,
                                   /*isProd=*/true, mr);
     if (x.isLogical())
-        return cumprod(toDoubleValue(x, mr), dim, mr);
+        return cumprod(ops::toDoubleArray(x, mr), dim, mr);
     return cumScanDispatch(x, dim, numkit::builtin::cumprodScan, [](keel::f64 a, keel::f64 b) { return a * b; }, "cumprod", mr);
 }
 
 
 Value cummax(const Value &x, keel::i32 dim, keel::Allocator *mr)
 {
-    if (x.isLogical())
-        return detail::logicalizeCumResult(cummax(toDoubleValue(x, mr), dim, mr), mr);
-    // Integer: reference engine cummax/cummin PRESERVE the class (order statistics, so
-    // the result is a subset of the input — the double round-trip is exact).
-    if (isIntegerType(x.type()))
-        return doubleToIntegerExact(cummax(toDoubleValue(x, mr), dim, mr), x.type(), mr);
+    // Logical and integer cummax/cummin preserve class (order statistics round-trip exactly via double).
+    if (x.isLogical() || isIntegerType(x.type()))
+        return ops::narrowDoubleToType(cummax(ops::toDoubleArray(x, mr), dim, mr), x.type(), mr);
     if (x.type() == ValueType::COMPLEX)
         return cumComplexMinMaxAlongDim(x, dim <= 0 ? ops::firstNonSingletonDim(x) : dim,
                                         /*isMax=*/true, mr);
@@ -656,10 +638,8 @@ Value cummax(const Value &x, keel::i32 dim, keel::Allocator *mr)
 
 Value cummin(const Value &x, keel::i32 dim, keel::Allocator *mr)
 {
-    if (x.isLogical())
-        return detail::logicalizeCumResult(cummin(toDoubleValue(x, mr), dim, mr), mr);
-    if (isIntegerType(x.type()))
-        return doubleToIntegerExact(cummin(toDoubleValue(x, mr), dim, mr), x.type(), mr);
+    if (x.isLogical() || isIntegerType(x.type()))
+        return ops::narrowDoubleToType(cummin(ops::toDoubleArray(x, mr), dim, mr), x.type(), mr);
     if (x.type() == ValueType::COMPLEX)
         return cumComplexMinMaxAlongDim(x, dim <= 0 ? ops::firstNonSingletonDim(x) : dim,
                                         /*isMax=*/false, mr);

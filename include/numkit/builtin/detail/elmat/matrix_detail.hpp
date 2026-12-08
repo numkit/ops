@@ -92,8 +92,6 @@ void forEachNonzero(const Value &x, Visit visit)
     }
 }
 
-Value logicalizeCumResult(const Value &d, keel::Allocator *mr);
-
 } // namespace detail
 
 // topkrows worker (def in matrix_construct.cpp, external).

@@ -15,16 +15,38 @@
 #include <keel/array.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
+#include <keel/format.h>
 #include <keel/linalg.h>
 #include <keel/math.h>
-
-
-#include "discrete_detail.hpp"
+#include <numkit/ops/coercions.hpp>
 
 namespace numkit::builtin {
 
-using detail::histcBin;
-using detail::validateEdges;
+namespace {
+
+inline void validateEdges(const Value &edges, const char *fn)
+{
+    if (edges.numel() < 2)
+        throw Error(keel::format("{}: edges must have length >= 2", fn),
+                    0, 0, fn, "", keel::format("numkit:{}:shortEdges", fn));
+    const keel::f64 *e = edges.doubleData();
+    for (keel::usize i = 1; i < edges.numel(); ++i)
+        if (!(e[i] >= e[i - 1]))
+            throw Error(keel::format("{}: edges must be ascending", fn),
+                        0, 0, fn, "", keel::format("numkit:{}:badEdges", fn));
+}
+
+inline keel::usize histcBin(keel::f64 v, const keel::f64 *e, keel::usize nE)
+{
+    if (keel::is_nan(v) || v < e[0] || v > e[nE - 1])
+        return keel::Limits<keel::usize>::kMax;
+    if (v == e[nE - 1])
+        return nE - 1;
+    const keel::f64 *it = keel::upper_bound(e, e + nE, v);
+    return keel::as<keel::usize>(it - e) - 1; // e[idx] <= v < e[idx+1]
+}
+
+} // namespace
 
 // ── histcounts / discretize ────────────────────────────────────────
 
@@ -493,6 +515,63 @@ Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *
     return r;
 }
 
+void histc(const Value &x, const Value &edges, keel::i32 dim, bool hasDim,
+           keel::MutArrayRef<Value> outs, keel::Allocator *mr)
+{
+    if (outs.empty())
+        return;
+    outs[0] = hasDim ? histc(x, edges, dim, mr) : histc(x, edges, mr);
+    if (outs.size() < 2u)
+        return;
+    if (x.isEmpty()) {
+        outs[1] = createLike(x, ValueType::DOUBLE, mr);
+        return;
+    }
+    const keel::usize nE = edges.numel();
+    const keel::f64 *e = edges.doubleData();
+    Value binOut = createLike(x, ValueType::DOUBLE, mr);
+    keel::f64 *bd = binOut.doubleDataMut();
+    const keel::f64 *p = x.doubleData();
+    const keel::usize n = x.numel();
+    for (keel::usize i = 0u; i < n; ++i) {
+        const keel::usize b = histcBin(p[i], e, nE);
+        bd[i] = (b == keel::Limits<keel::usize>::kMax) ? 0.0 : keel::as<keel::f64>(b + 1u);
+    }
+    outs[1] = keel::move(binOut);
+}
 
+void histcounts(const Value &x, const Value &edgesIn, bool haveEdges,
+                const HistBinSpec &spec, HistNorm norm,
+                keel::MutArrayRef<Value> outs, keel::Allocator *mr)
+{
+    if (outs.empty())
+        return;
+    Value edges = haveEdges ? edgesIn : histcountsAutoEdges(x, spec, mr);
+    outs[0] = histcounts(x, edges, norm, mr);
+    if (outs.size() >= 2u) {
+        validateEdges(edges, "histcounts");
+        outs[1] = ops::toDoubleArray(edges, mr).orientVector(/*asColumn=*/false, mr);
+    }
+    if (outs.size() >= 3u) {
+        const keel::usize nx = x.numel();
+        const keel::usize ne = edges.numel();
+        const keel::usize nbins = (ne >= 2u) ? (ne - 1u) : 0u;
+        const keel::f64 *ed = edges.doubleData();
+        Value binOut = createLike(x, ValueType::DOUBLE, mr);
+        keel::f64 *bd = binOut.doubleDataMut();
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+        for (keel::usize idx = 0u; idx < nx; ++idx) {
+            const keel::f64 v = xv[idx];
+            if (nbins == 0u || keel::is_nan(v) || v < ed[0] || v > ed[nbins]) {
+                bd[idx] = 0.0;
+            } else {
+                const keel::usize b = keel::as<keel::usize>(keel::upper_bound(ed, ed + nbins, v) - ed);
+                bd[idx] = keel::as<keel::f64>(b);
+            }
+        }
+        outs[2] = keel::move(binOut);
+    }
+}
 
 } // namespace numkit::builtin

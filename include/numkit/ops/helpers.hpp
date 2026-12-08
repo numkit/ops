@@ -131,19 +131,6 @@ inline Value absIntegerSaturate(const Value &x, keel::Allocator *mr = nullptr)
     }
 }
 
-// Cast a numeric Value to an integer class with rounding and saturation.
-inline Value doubleToIntegerExact(const Value &d, ValueType vt,
-                                  keel::Allocator *mr = nullptr)
-{
-    return Value::convertSaturateRound(d, vt, mr);
-}
-
-// Convert any numeric Value to a DOUBLE Value (zero-copy pass-through if already DOUBLE).
-inline Value toDoubleValue(const Value &x, keel::Allocator *mr = nullptr)
-{
-    return ops::toDoubleArray(x, mr);
-}
-
 // Exact same-class copy preserving full 64-bit integer precision.
 inline Value copyIntegerSameClass(const Value &x, keel::Allocator *mr = nullptr)
 {

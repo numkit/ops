@@ -8,6 +8,7 @@
 #include <keel/vmath.h>
 #include <numkit/builtin/elfun.hpp>
 #include <numkit/ops/binary_ops.hpp>
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/parallel_for.hpp>
 #include <numkit/value/error.hpp>
@@ -245,7 +246,7 @@ Value unwrap(const Value &p, keel::f64 tol, keel::i32 /*dim*/, keel::Allocator *
 
     Value out = p;
     if (out.type() != ValueType::DOUBLE)
-        out = toDoubleValue(p, mr);
+        out = ops::toDoubleArray(p, mr);
     else
         out = Value(p);
 

@@ -1,46 +1,38 @@
-// src/builtin/src/datafun/sets.cpp
+// src/builtin/datafun/sets_ops.cpp
+//
+// Elementwise set operations: unique, ismember, union, intersect, setdiff, setxor.
 
-#include <keel/core.h>
 #include <keel/algo.h>
-#include <keel/tuple.h>
-#include <keel/memory.h>
-#include <keel/complex.h>
-#include <numkit/builtin/datafun.hpp>
-#include <numkit/value/value.hpp>
-#include <numkit/value/error.hpp>
-#include <numkit/ops/coercions.hpp>
-#include <numkit/ops/helpers.hpp>
-#include <numkit/ops/rows_helpers.hpp>
-
 #include <keel/arena.h>
 #include <keel/array.h>
+#include <keel/complex.h>
+#include <keel/core.h>
+#include <keel/format.h>
 #include <keel/hash.h>
 #include <keel/hash_map.h>
 #include <keel/hash_set.h>
 #include <keel/math.h>
-
-
-#include "discrete_detail.hpp"
+#include <keel/memory.h>
+#include <keel/string.h>
+#include <keel/tuple.h>
+#include <numkit/builtin/datafun.hpp>
+#include <numkit/ops/coercions.hpp>
+#include <numkit/ops/helpers.hpp>
+#include <numkit/value/error.hpp>
+#include <numkit/value/value.hpp>
 
 namespace numkit::builtin {
 
 namespace {
 
-using detail::RowKey;
-using detail::rowHasNan;
-using detail::extractRow;
-using detail::rowLexCmp;
-using detail::emptyRowsResult;
-using detail::validateUniqueRowsInput;
-
-struct IndexedVal {
-    keel::f64 v;
-    keel::usize origIdx;
-};
-
 inline Value emptyRow(keel::Allocator *alloc)
 {
     return Value::matrix(1, 0, ValueType::DOUBLE, alloc);
+}
+
+inline bool isRowVecShape(const Value &x) noexcept
+{
+    return !x.dims().is3D() && x.dims().rows() == 1;
 }
 
 inline bool cxUniqLess(keel::c64 a, keel::c64 b) noexcept
@@ -57,6 +49,91 @@ inline bool cxUniqEqual(keel::c64 a, keel::c64 b) noexcept
 }
 
 keel::Tuple<Value, Value, Value>
+uniqueStringOrCell(const Value &in, bool stable, bool last, keel::Allocator *mr)
+{
+    const ValueType origType = in.type();
+    const keel::usize n = in.numel();
+    const bool isRow = !in.dims().is3D() && in.dims().rows() == 1 && in.dims().cols() > 1;
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    auto *sa = scratch.allocator();
+    auto getElemStr = [&](keel::usize idx) -> keel::String {
+        if (origType == ValueType::STRING)
+            return in.stringElem(idx);
+        const Value &el = in.cellAt(idx);
+        if (el.isText())
+            return el.toString();
+        throw Error("unique: cell array elements must be character vectors",
+                    0, 0, "unique", "", "numkit:unique:cellNotChar");
+    };
+    keel::Array<keel::String> uniqStrs(sa);
+    keel::Array<keel::usize> iaVec(sa);
+    keel::Array<keel::f64> icVec(n, 0.0, sa);
+    if (stable) {
+        keel::HashMap<keel::String, keel::usize> seen(sa);
+        for (keel::usize i = 0; i < n; ++i) {
+            keel::String s = getElemStr(i);
+            if (const keel::usize *found = seen.get(s.as_ref())) {
+                if (last) iaVec[*found] = i;
+                icVec[i] = keel::as<keel::f64>(*found + 1);
+            } else {
+                keel::usize pos = uniqStrs.size();
+                seen.put(s.clone(sa), pos);
+                uniqStrs.push_back(keel::move(s));
+                iaVec.push_back(i);
+                icVec[i] = keel::as<keel::f64>(pos + 1);
+            }
+        }
+    } else {
+        keel::HashMap<keel::String, keel::usize> idxMap(sa);
+        for (keel::usize i = 0; i < n; ++i) {
+            keel::String s = getElemStr(i);
+            if (last) idxMap.put(keel::move(s), i);
+            else idxMap.try_insert(keel::move(s), i);
+        }
+        struct StrIdxPair {
+            keel::String str;
+            keel::usize idx;
+        };
+        keel::Array<StrIdxPair> sorted(sa);
+        sorted.reserve(idxMap.size());
+        for (auto [kv, v] : idxMap)
+            sorted.push_back(StrIdxPair{kv.clone(sa), v});
+        keel::sort(sorted.begin(), sorted.end(),
+                   [](const StrIdxPair &a, const StrIdxPair &b) { return a.str.as_ref() < b.str.as_ref(); });
+        keel::HashMap<keel::String, keel::usize> rankMap(sa);
+        for (keel::usize k = 0; k < sorted.size(); ++k) {
+            rankMap.put(sorted[k].str.clone(sa), k);
+            uniqStrs.push_back(keel::move(sorted[k].str));
+            iaVec.push_back(sorted[k].idx);
+        }
+        for (keel::usize i = 0; i < n; ++i) {
+            keel::String s = getElemStr(i);
+            const keel::usize *rk = rankMap.get(s.as_ref());
+            icVec[i] = keel::as<keel::f64>((rk ? *rk : 0) + 1);
+        }
+    }
+    const keel::usize k = uniqStrs.size();
+    const keel::usize outR = (n == 0) ? 0 : (isRow ? 1 : k);
+    const keel::usize outC = (n == 0) ? 0 : (isRow ? k : 1);
+    Value cOut = (origType == ValueType::STRING)
+        ? Value::stringArray(outR, outC, mr)
+        : Value::cell(outR, outC, mr);
+    for (keel::usize j = 0; j < k; ++j) {
+        if (origType == ValueType::STRING)
+            cOut.stringElemSet(j, uniqStrs[j]);
+        else
+            cOut.cellAt(j) = Value::fromString(uniqStrs[j], mr);
+    }
+    Value iaOut = Value::matrix(k, k == 0 ? 0 : 1, ValueType::DOUBLE, mr);
+    for (keel::usize j = 0; j < k; ++j)
+        iaOut.doubleDataMut()[j] = keel::as<keel::f64>(iaVec[j] + 1);
+    Value icOut = Value::matrix(n, n == 0 ? 0 : 1, ValueType::DOUBLE, mr);
+    for (keel::usize i = 0; i < n; ++i)
+        icOut.doubleDataMut()[i] = icVec[i];
+    return keel::make_tuple(keel::move(cOut), keel::move(iaOut), keel::move(icOut));
+}
+
+keel::Tuple<Value, Value, Value>
 uniqueComplexFull(const Value &x, bool stable, bool last, keel::Allocator *alloc)
 {
     const keel::usize n = x.numel();
@@ -65,7 +142,7 @@ uniqueComplexFull(const Value &x, bool stable, bool last, keel::Allocator *alloc
 
     struct UC { keel::c64 v; keel::usize firstIdx; };
     keel::Array<UC> uniq(scratch.allocator());
-    keel::Array<keel::usize> ic0(n, scratch.allocator()); // original -> 0-based pos in uniq
+    keel::Array<keel::usize> ic0(n, scratch.allocator());
     for (keel::usize i = 0; i < n; ++i) {
         const keel::c64 z = p[i];
         const bool nanComp = keel::is_nan(z.real()) || keel::is_nan(z.imag());
@@ -82,23 +159,23 @@ uniqueComplexFull(const Value &x, bool stable, bool last, keel::Allocator *alloc
     for (keel::usize k = 0; k < u; ++k) perm[k] = k;
     if (!stable)
         keel::stable_sort(perm.begin(), perm.end(),
-                         [&](keel::usize a, keel::usize b) { return cxUniqLess(uniq[a].v, uniq[b].v); });
+                          [&](keel::usize a, keel::usize b) { return cxUniqLess(uniq[a].v, uniq[b].v); });
     keel::Array<keel::usize> newRank(u, scratch.allocator());
     for (keel::usize k = 0; k < u; ++k) newRank[perm[k]] = k;
 
     auto cOut  = Value::matrix(1, u, ValueType::COMPLEX, alloc);
-    auto iaRow = Value::matrix(1, u, ValueType::DOUBLE, alloc);
-    auto icRow = Value::matrix(1, n, ValueType::DOUBLE, alloc);
+    auto iaCol = Value::matrix(u, 1, ValueType::DOUBLE, alloc);
+    auto icCol = Value::matrix(n, 1, ValueType::DOUBLE, alloc);
     keel::c64 *cd = cOut.complexDataMut();
-    keel::f64 *ia = iaRow.doubleDataMut();
-    keel::f64 *ici = icRow.doubleDataMut();
+    keel::f64 *ia = iaCol.doubleDataMut();
+    keel::f64 *ici = icCol.doubleDataMut();
     for (keel::usize k = 0; k < u; ++k) {
         cd[k] = uniq[perm[k]].v;
         ia[k] = keel::as<keel::f64>(uniq[perm[k]].firstIdx + 1);
     }
     for (keel::usize i = 0; i < n; ++i)
         ici[i] = keel::as<keel::f64>(newRank[ic0[i]] + 1);
-    return keel::make_tuple(keel::move(cOut), keel::move(iaRow), keel::move(icRow));
+    return keel::make_tuple(keel::move(cOut), keel::move(iaCol), keel::move(icCol));
 }
 
 keel::HashSet<keel::f64>
@@ -113,31 +190,114 @@ hashSetNoNaN(const Value &x, keel::Allocator *alloc)
     return s;
 }
 
-inline bool nearlyEqualTol(keel::f64 x, keel::f64 y, keel::f64 tol) noexcept
+enum class SetOpKind { Intersect, Setdiff, Union };
+
+void buildFirstIndexMap(keel::ArrayRef<keel::f64> xv, keel::HashMap<keel::f64, keel::usize> &m)
 {
-    if (x == y) return true;
-    if (keel::is_nan(x) || keel::is_nan(y)) return false;
-    const keel::f64 s = keel::max(keel::abs(x), keel::abs(y));
-    return keel::abs(x - y) <= tol * keel::max(1.0, s);
+    const keel::usize n = xv.size();
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::f64 v = xv[i];
+        if (!keel::is_nan(v)) m.try_insert(v, i + 1);
+    }
 }
+
+keel::usize setopFirstIndex(keel::ArrayRef<keel::f64> xv,
+                            const keel::HashMap<keel::f64, keel::usize> &m,
+                            keel::f64 v)
+{
+    if (keel::is_nan(v)) {
+        const keel::usize n = xv.size();
+        for (keel::usize i = 0; i < n; ++i)
+            if (keel::is_nan(xv[i])) return i + 1;
+        return 0;
+    }
+    const keel::usize *p = m.get(v);
+    return p ? *p : 0;
+}
+
+void emitSetopIndices(SetOpKind kind, const Value &A, const Value &B,
+                      const Value &result, keel::MutArrayRef<Value> outs,
+                      keel::Allocator *mr, const char *fn)
+{
+    if (A.type() == ValueType::COMPLEX || B.type() == ValueType::COMPLEX)
+        throw Error(keel::format("{}: index outputs are not supported for complex inputs", fn),
+                    0, 0, fn, "", keel::format("numkit:{}:complexIdx", fn));
+
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> av = A.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> rv = result.viewDouble(scratch);
+    keel::HashMap<keel::f64, keel::usize> mapA(scratch.allocator());
+    buildFirstIndexMap(av, mapA);
+
+    if (kind == SetOpKind::Union) {
+        const keel::ArrayRef<keel::f64> bv = B.viewDouble(scratch);
+        keel::HashMap<keel::f64, keel::usize> mapB(scratch.allocator());
+        buildFirstIndexMap(bv, mapB);
+        auto iaVec = keel::Array<keel::f64>(scratch.allocator());
+        auto ibVec = keel::Array<keel::f64>(scratch.allocator());
+        const keel::usize k = rv.size();
+        for (keel::usize i = 0; i < k; ++i) {
+            const keel::f64 v = rv[i];
+            const keel::usize ai = setopFirstIndex(av, mapA, v);
+            if (ai != 0) iaVec.push_back(keel::as<keel::f64>(ai));
+            else ibVec.push_back(keel::as<keel::f64>(setopFirstIndex(bv, mapB, v)));
+        }
+        auto colOf = [&](const keel::Array<keel::f64> &v) {
+            Value c = Value::matrix(v.size(), 1, ValueType::DOUBLE, mr);
+            if (!v.empty()) keel::copy(v.begin(), v.end(), c.doubleDataMut());
+            return c;
+        };
+        if (outs.size() >= 2) outs[1] = colOf(iaVec);
+        if (outs.size() >= 3) outs[2] = colOf(ibVec);
+        return;
+    }
+
+    const keel::usize k = rv.size();
+    Value ia = Value::matrix(k, 1, ValueType::DOUBLE, mr);
+    for (keel::usize i = 0; i < k; ++i)
+        ia.doubleDataMut()[i] = keel::as<keel::f64>(setopFirstIndex(av, mapA, rv[i]));
+    if (outs.size() >= 2) outs[1] = ia;
+
+    if (kind == SetOpKind::Intersect && outs.size() >= 3) {
+        const keel::ArrayRef<keel::f64> bv = B.viewDouble(scratch);
+        keel::HashMap<keel::f64, keel::usize> mapB(scratch.allocator());
+        buildFirstIndexMap(bv, mapB);
+        Value ib = Value::matrix(k, 1, ValueType::DOUBLE, mr);
+        for (keel::usize i = 0; i < k; ++i)
+            ib.doubleDataMut()[i] = keel::as<keel::f64>(setopFirstIndex(bv, mapB, rv[i]));
+        outs[2] = ib;
+    }
+}
+
+struct IndexedVal {
+    keel::f64 v;
+    keel::usize origIdx;
+};
 
 } // namespace
 
-
 // ── unique ─────────────────────────────────────────────────────────
 
-Value unique(const Value &x, bool stable, keel::Allocator *alloc)
+Value unique(const Value &xIn, bool stable, keel::Allocator *alloc)
 {
-    const keel::usize n = x.numel();
-    if (n == 0) return emptyRow(alloc);
-    if (x.type() == ValueType::COMPLEX)
-        return keel::get<0>(uniqueComplexFull(x, stable, false, alloc));
+    const ValueType origType = xIn.type();
+    if (origType == ValueType::CELL || origType == ValueType::STRING)
+        return keel::get<0>(uniqueStringOrCell(xIn, stable, /*last=*/false, alloc));
+
+    const bool cIsRow = isRowVecShape(xIn);
+    const keel::usize n = xIn.numel();
+    if (n == 0)
+        return ops::narrowDoubleToType(emptyRow(alloc), origType, alloc);
+    const Value x = ops::widenToFloat64(xIn, alloc);
+    if (x.type() == ValueType::COMPLEX) {
+        Value c = keel::get<0>(uniqueComplexFull(x, stable, false, alloc));
+        return ops::narrowDoubleToType(c.orientVector(!cIsRow, alloc), origType, alloc);
+    }
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     const keel::f64 *p = x.doubleData();
-
+    Value res;
     if (stable) {
-        // First-occurrence order, no sort. Each NaN is distinct (kept).
         keel::HashSet<keel::f64> seen(scratch.allocator());
         seen.reserve(n / 2 + 1);
         keel::Array<keel::f64> out(scratch.allocator());
@@ -146,38 +306,47 @@ Value unique(const Value &x, bool stable, keel::Allocator *alloc)
             if (keel::is_nan(p[i])) out.push_back(keel::kNaN);
             else if (seen.insert(p[i])) out.push_back(p[i]);
         }
-        return Value::fromRow(out.as_ref(), alloc);
+        res = Value::fromRow(out.as_ref(), alloc);
+    } else {
+        keel::HashSet<keel::f64> seen(scratch.allocator());
+        seen.reserve(n / 2 + 1);
+        keel::usize nanCount = 0;
+        for (keel::usize i = 0; i < n; ++i) {
+            if (keel::is_nan(p[i])) ++nanCount;
+            else seen.insert(p[i]);
+        }
+        keel::Array<keel::f64> out(scratch.allocator());
+        out.reserve(seen.size() + nanCount);
+        for (keel::f64 v : seen)
+            out.push_back(v);
+        keel::sort(out.begin(), out.end());
+        for (keel::usize i = 0; i < nanCount; ++i)
+            out.push_back(keel::kNaN);
+        res = Value::fromRow(out.as_ref(), alloc);
     }
-
-    keel::HashSet<keel::f64> seen(scratch.allocator());
-    seen.reserve(n / 2 + 1);
-    keel::usize nanCount = 0;
-    for (keel::usize i = 0; i < n; ++i) {
-        if (keel::is_nan(p[i])) ++nanCount;
-        else seen.insert(p[i]);
-    }
-
-    keel::Array<keel::f64> out(scratch.allocator());
-    out.reserve(seen.size() + nanCount);
-    for (keel::f64 v : seen)
-        out.push_back(v);
-    keel::sort(out.begin(), out.end());
-    for (keel::usize i = 0; i < nanCount; ++i)
-        out.push_back(keel::kNaN);
-    return Value::fromRow(out.as_ref(), alloc);
+    return ops::narrowDoubleToType(res.orientVector(!cIsRow, alloc), origType, alloc);
 }
 
 keel::Tuple<Value, Value, Value>
-uniqueWithIndices(const Value &x, bool stable, bool last,
-                  keel::Allocator *alloc)
+uniqueWithIndices(const Value &xIn, bool stable, bool last, keel::Allocator *alloc)
 {
-    const keel::usize n = x.numel();
+    const ValueType origType = xIn.type();
+    if (origType == ValueType::CELL || origType == ValueType::STRING)
+        return uniqueStringOrCell(xIn, stable, last, alloc);
+
+    const bool cIsRow = isRowVecShape(xIn);
+    const keel::usize n = xIn.numel();
     if (n == 0) {
-        return keel::make_tuple(emptyRow(alloc), emptyRow(alloc),
-                               emptyRow(alloc));
+        return keel::make_tuple(ops::narrowDoubleToType(emptyRow(alloc), origType, alloc),
+                                emptyRow(alloc), emptyRow(alloc));
     }
-    if (x.type() == ValueType::COMPLEX)
-        return uniqueComplexFull(x, stable, last, alloc);
+    const Value x = ops::widenToFloat64(xIn, alloc);
+    if (x.type() == ValueType::COMPLEX) {
+        auto [c, ia, ic] = uniqueComplexFull(x, stable, last, alloc);
+        return keel::make_tuple(
+            ops::narrowDoubleToType(c.orientVector(!cIsRow, alloc), origType, alloc),
+            keel::move(ia), keel::move(ic));
+    }
 
     if (stable) {
         keel::ArenaTemp scratch = keel::get_scratch(alloc);
@@ -216,7 +385,6 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
                     ic[i] = keel::as<keel::f64>(*pv + 1);
             }
         } else {
-            // 'stable' (default): first-occurrence order.
             for (keel::usize i = 0; i < n; ++i) {
                 if (keel::is_nan(p[i])) {
                     uVals.push_back(keel::kNaN);
@@ -235,12 +403,14 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
             }
         }
         auto cOut  = Value::matrix(1, uVals.size(), ValueType::DOUBLE, alloc);
-        auto iaRow = Value::matrix(1, iaVec.size(), ValueType::DOUBLE, alloc);
+        auto iaCol = Value::matrix(iaVec.size(), 1, ValueType::DOUBLE, alloc);
         keel::copy(uVals.begin(), uVals.end(), cOut.doubleDataMut());
-        keel::copy(iaVec.begin(), iaVec.end(), iaRow.doubleDataMut());
-        auto icRow = Value::matrix(1, n, ValueType::DOUBLE, alloc);
-        keel::copy(ic.begin(), ic.end(), icRow.doubleDataMut());
-        return keel::make_tuple(keel::move(cOut), keel::move(iaRow), keel::move(icRow));
+        keel::copy(iaVec.begin(), iaVec.end(), iaCol.doubleDataMut());
+        auto icCol = Value::matrix(n, 1, ValueType::DOUBLE, alloc);
+        keel::copy(ic.begin(), ic.end(), icCol.doubleDataMut());
+        return keel::make_tuple(
+            ops::narrowDoubleToType(cOut.orientVector(!cIsRow, alloc), origType, alloc),
+            keel::move(iaCol), keel::move(icCol));
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
@@ -252,9 +422,9 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
         if (keel::is_nan(p[i])) {
             nanIdxOrder.push_back(i);
         } else if (last) {
-            firstIdx.put(p[i], i);         // 'last': keep the last occurrence
+            firstIdx.put(p[i], i);
         } else {
-            firstIdx.try_insert(p[i], i);  // default: keep the first occurrence
+            firstIdx.try_insert(p[i], i);
         }
     }
 
@@ -263,9 +433,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
     for (const auto &entry : firstIdx)
         sorted.push_back({entry.key, entry.value});
     keel::sort(sorted.begin(), sorted.end(),
-              [](const IndexedVal &a, const IndexedVal &b) {
-                  return a.v < b.v;
-              });
+               [](const IndexedVal &a, const IndexedVal &b) { return a.v < b.v; });
     for (keel::usize idx : nanIdxOrder)
         sorted.push_back({keel::kNaN, idx});
 
@@ -286,163 +454,18 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
         }
     }
 
-    auto cOut = Value::matrix(1, sorted.size(), ValueType::DOUBLE, alloc);
-    auto iaRow = Value::matrix(1, sorted.size(), ValueType::DOUBLE, alloc);
+    auto cOut  = Value::matrix(1, sorted.size(), ValueType::DOUBLE, alloc);
+    auto iaCol = Value::matrix(sorted.size(), 1, ValueType::DOUBLE, alloc);
     for (keel::usize i = 0; i < sorted.size(); ++i) {
         cOut.doubleDataMut()[i]  = sorted[i].v;
-        iaRow.doubleDataMut()[i] = keel::as<keel::f64>(sorted[i].origIdx + 1);
+        iaCol.doubleDataMut()[i] = keel::as<keel::f64>(sorted[i].origIdx + 1);
     }
-    auto icRow = Value::matrix(1, n, ValueType::DOUBLE, alloc);
-    keel::copy(ic.begin(), ic.end(), icRow.doubleDataMut());
+    auto icCol = Value::matrix(n, 1, ValueType::DOUBLE, alloc);
+    keel::copy(ic.begin(), ic.end(), icCol.doubleDataMut());
 
-    return keel::make_tuple(keel::move(cOut), keel::move(iaRow), keel::move(icRow));
-}
-
-// ── unique with 'rows' flag ────────────────────────────────────────
-
-Value uniqueRows(const Value &x, bool stable, keel::Allocator *alloc)
-{
-    validateUniqueRowsInput(x, "unique");
-    const keel::usize rows = x.dims().rows();
-    const keel::usize cols = x.dims().cols();
-    if (rows == 0) return emptyRowsResult(cols, alloc);
-
-    const keel::f64 *src = x.doubleData();
-    keel::ArenaTemp scratch = keel::get_scratch(alloc);
-
-    if (stable) {
-        keel::HashMap<RowKey, keel::usize> seen(scratch.allocator());
-        seen.reserve(rows);
-        keel::Array<keel::usize> uniqRows(scratch.allocator());
-        for (keel::usize r = 0; r < rows; ++r) {
-            if (rowHasNan(src, cols, rows, r)) {
-                uniqRows.push_back(r);
-            } else if (seen.try_insert(extractRow(src, cols, rows, r, scratch.allocator()), r).inserted) {
-                uniqRows.push_back(r);
-            }
-        }
-        return numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc);
-    }
-
-    keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
-    firstIdx.reserve(rows);
-    keel::Array<keel::usize> nanRows(scratch.allocator());
-    for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
-            nanRows.push_back(r);
-        } else {
-            firstIdx.try_insert(extractRow(src, cols, rows, r, scratch.allocator()), r);
-        }
-    }
-
-    keel::Array<keel::usize> uniqRows(scratch.allocator());
-    uniqRows.reserve(firstIdx.size() + nanRows.size());
-    for (const auto &entry : firstIdx) uniqRows.push_back(entry.value);
-    keel::sort(uniqRows.begin(), uniqRows.end(),
-              [src, cols, rows](keel::usize a, keel::usize b) {
-                  return rowLexCmp(src, cols, rows, a, b) < 0;
-              });
-    uniqRows.append(nanRows);
-
-    return numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc);
-}
-
-keel::Tuple<Value, Value, Value>
-uniqueRowsWithIndices(const Value &x, bool stable, bool last,
-                      keel::Allocator *alloc)
-{
-    validateUniqueRowsInput(x, "unique");
-    const keel::usize rows = x.dims().rows();
-    const keel::usize cols = x.dims().cols();
-    if (rows == 0) {
-        return keel::make_tuple(emptyRowsResult(cols, alloc),
-                               emptyRow(alloc), emptyRow(alloc));
-    }
-
-    const keel::f64 *src = x.doubleData();
-    keel::ArenaTemp scratch = keel::get_scratch(alloc);
-
-    if (stable) {
-        keel::HashMap<RowKey, keel::usize> posByKey(scratch.allocator());
-        keel::HashMap<keel::usize, keel::usize> posByNanRow(scratch.allocator());
-        posByKey.reserve(rows);
-        keel::Array<keel::usize> uniqRows(scratch.allocator());
-        for (keel::usize r = 0; r < rows; ++r) {
-            if (rowHasNan(src, cols, rows, r)) {
-                posByNanRow.put(r, uniqRows.size());
-                uniqRows.push_back(r);
-            } else if (posByKey.try_insert(extractRow(src, cols, rows, r, scratch.allocator()),
-                                           uniqRows.size()).inserted) {
-                uniqRows.push_back(r);
-            }
-        }
-
-        auto icRow = Value::matrix(rows, 1, ValueType::DOUBLE, alloc);
-        keel::f64 *ic = icRow.doubleDataMut();
-        for (keel::usize r = 0; r < rows; ++r) {
-            const keel::usize pos = rowHasNan(src, cols, rows, r)
-                ? *posByNanRow.get(r)
-                : *posByKey.get(extractRow(src, cols, rows, r, scratch.allocator()));
-            ic[r] = keel::as<keel::f64>(pos + 1);
-        }
-
-        auto iaCol = Value::matrix(uniqRows.size(), 1, ValueType::DOUBLE, alloc);
-        keel::f64 *ia = iaCol.doubleDataMut();
-        for (keel::usize i = 0; i < uniqRows.size(); ++i)
-            ia[i] = keel::as<keel::f64>(uniqRows[i] + 1);
-
-        return keel::make_tuple(
-            numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc),
-            keel::move(iaCol), keel::move(icRow));
-    }
-
-    keel::HashMap<RowKey, keel::usize> firstIdx(scratch.allocator());
-    firstIdx.reserve(rows);
-    keel::Array<keel::usize> nanRowOrder(scratch.allocator());
-    for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
-            nanRowOrder.push_back(r);
-        } else if (last) {
-            firstIdx.put(extractRow(src, cols, rows, r, scratch.allocator()), r);
-        } else {
-            firstIdx.try_insert(extractRow(src, cols, rows, r, scratch.allocator()), r);
-        }
-    }
-
-    keel::Array<keel::usize> uniqRows(scratch.allocator());
-    uniqRows.reserve(firstIdx.size() + nanRowOrder.size());
-    for (const auto &entry : firstIdx) uniqRows.push_back(entry.value);
-    keel::sort(uniqRows.begin(), uniqRows.end(),
-              [src, cols, rows](keel::usize a, keel::usize b) {
-                  return rowLexCmp(src, cols, rows, a, b) < 0;
-              });
-    const keel::usize nanRankBase = uniqRows.size();
-    uniqRows.append(nanRowOrder);
-
-    keel::HashMap<RowKey, keel::usize> rankByKey(scratch.allocator());
-    rankByKey.reserve(nanRankBase);
-    for (keel::usize r = 0; r < nanRankBase; ++r)
-        rankByKey.put(extractRow(src, cols, rows, uniqRows[r], scratch.allocator()), r);
-
-    auto icRow = Value::matrix(rows, 1, ValueType::DOUBLE, alloc);
-    keel::f64 *ic = icRow.doubleDataMut();
-    keel::usize nanSeen = 0;
-    for (keel::usize r = 0; r < rows; ++r) {
-        if (rowHasNan(src, cols, rows, r)) {
-            ic[r] = keel::as<keel::f64>(nanRankBase + nanSeen + 1);
-            ++nanSeen;
-        } else {
-            ic[r] = keel::as<keel::f64>(*rankByKey.get(extractRow(src, cols, rows, r, scratch.allocator())) + 1);
-        }
-    }
-
-    auto iaCol = Value::matrix(uniqRows.size(), 1, ValueType::DOUBLE, alloc);
-    keel::f64 *ia = iaCol.doubleDataMut();
-    for (keel::usize i = 0; i < uniqRows.size(); ++i)
-        ia[i] = keel::as<keel::f64>(uniqRows[i] + 1);
-
-    return keel::make_tuple(numkit::ops::collectRowsByIndex(x, uniqRows.data(), uniqRows.size(), alloc),
-                           keel::move(iaCol), keel::move(icRow));
+    return keel::make_tuple(
+        ops::narrowDoubleToType(cOut.orientVector(!cIsRow, alloc), origType, alloc),
+        keel::move(iaCol), keel::move(icCol));
 }
 
 // ── ismember ───────────────────────────────────────────────────────
@@ -466,7 +489,7 @@ ismemberComplex(const Value &a, const Value &b, bool wantLoc, keel::Allocator *a
     for (keel::usize i = 0; i < nb; ++i) {
         const keel::c64 z = bv[i];
         if (keel::is_nan(z.real()) || keel::is_nan(z.imag())) continue;
-        idxB.try_insert(z, keel::as<keel::f64>(i + 1)); // lowest index wins
+        idxB.try_insert(z, keel::as<keel::f64>(i + 1));
     }
     for (keel::usize i = 0; i < na; ++i) {
         const keel::c64 z = av[i];
@@ -510,7 +533,7 @@ Value complexSetOp(const Value &a, const Value &b, CxSetOp op, bool stable,
 
     if (!stable)
         keel::stable_sort(out.begin(), out.end(),
-                         [](keel::c64 x, keel::c64 y) { return ops::complexMagAngleLess(x, y); });
+                          [](keel::c64 x, keel::c64 y) { return ops::complexMagAngleLess(x, y); });
 
     auto r = Value::matrix(1, out.size(), ValueType::COMPLEX, alloc);
     if (!out.empty())
@@ -518,10 +541,12 @@ Value complexSetOp(const Value &a, const Value &b, CxSetOp op, bool stable,
     return r;
 }
 
-Value ismember(const Value &a, const Value &b, keel::Allocator *alloc)
+Value ismember(const Value &aIn, const Value &bIn, keel::Allocator *alloc)
 {
-    if (a.type() == ValueType::COMPLEX || b.type() == ValueType::COMPLEX)
-        return ismemberComplex(a, b, /*wantLoc=*/false, alloc).first;
+    if (aIn.isComplex() || bIn.isComplex())
+        return ismemberComplex(aIn, bIn, /*wantLoc=*/false, alloc).first;
+    const Value a = ops::widenToFloat64(aIn, alloc);
+    const Value b = ops::widenToFloat64(bIn, alloc);
     const keel::usize na = a.numel();
     const keel::usize nb = b.numel();
 
@@ -548,11 +573,52 @@ Value ismember(const Value &a, const Value &b, keel::Allocator *alloc)
     return r;
 }
 
-// ── union / intersect / setdiff ────────────────────────────────────
-
-Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+keel::Pair<Value, Value> ismemberWithLoc(const Value &aIn, const Value &bIn, keel::Allocator *alloc)
 {
-    if (a.type() == ValueType::COMPLEX || b.type() == ValueType::COMPLEX)
+    if (aIn.isComplex() || bIn.isComplex())
+        return ismemberComplex(aIn, bIn, /*wantLoc=*/true, alloc);
+    const Value a = ops::widenToFloat64(aIn, alloc);
+    const Value b = ops::widenToFloat64(bIn, alloc);
+    const keel::usize na = a.numel();
+    const keel::usize nb = b.numel();
+
+    Value tf = createLike(a, ValueType::LOGICAL, alloc);
+    Value loc = createLike(a, ValueType::DOUBLE, alloc);
+    if (na == 0) return {keel::move(tf), keel::move(loc)};
+
+    keel::u8 *tfd = tf.logicalDataMut();
+    keel::f64 *lo = loc.doubleDataMut();
+    if (nb == 0) {
+        keel::fill(tfd, tfd + na, keel::u8{0});
+        keel::fill(lo, lo + na, 0.0);
+        return {keel::move(tf), keel::move(loc)};
+    }
+
+    keel::ArenaTemp scratch = keel::get_scratch(alloc);
+    keel::HashMap<keel::f64, keel::f64> idxB(scratch.allocator());
+    idxB.reserve(nb);
+    const keel::f64 *pb = b.doubleData();
+    for (keel::usize i = 0; i < nb; ++i)
+        if (!keel::is_nan(pb[i]))
+            idxB.try_insert(pb[i], keel::as<keel::f64>(i + 1));
+
+    const keel::f64 *pa = a.doubleData();
+    for (keel::usize i = 0; i < na; ++i) {
+        const keel::f64 v = pa[i];
+        const keel::f64 *found = keel::is_nan(v) ? nullptr : idxB.get(v);
+        tfd[i] = found ? 1 : 0;
+        lo[i] = found ? *found : 0.0;
+    }
+    return {keel::move(tf), keel::move(loc)};
+}
+
+// ── union / intersect / setdiff / setxor ──────────────────────────
+
+namespace {
+
+Value setUnionDouble(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+{
+    if (a.isComplex() || b.isComplex())
         return complexSetOp(a, b, CxSetOp::Union, stable, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     if (stable) {
@@ -562,9 +628,9 @@ Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *all
         const keel::f64 *pa = a.doubleData();
         for (keel::usize i = 0; i < a.numel(); ++i)
             if (!keel::is_nan(pa[i]) && seen.insert(pa[i])) out.push_back(pa[i]);
-        const keel::f64 *pbS = b.doubleData();
+        const keel::f64 *pb = b.doubleData();
         for (keel::usize i = 0; i < b.numel(); ++i)
-            if (!keel::is_nan(pbS[i]) && seen.insert(pbS[i])) out.push_back(pbS[i]);
+            if (!keel::is_nan(pb[i]) && seen.insert(pb[i])) out.push_back(pb[i]);
         return Value::fromRow(out.as_ref(), alloc);
     }
     auto s = hashSetNoNaN(a, scratch.allocator());
@@ -578,9 +644,9 @@ Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *all
     return Value::fromRow(out.as_ref(), alloc);
 }
 
-Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+Value setIntersectDouble(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
 {
-    if (a.type() == ValueType::COMPLEX || b.type() == ValueType::COMPLEX)
+    if (a.isComplex() || b.isComplex())
         return complexSetOp(a, b, CxSetOp::Intersect, stable, alloc);
     if (stable) {
         keel::ArenaTemp scr = keel::get_scratch(alloc);
@@ -617,9 +683,9 @@ Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator 
     return Value::fromRow(out.as_ref(), alloc);
 }
 
-Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+Value setDiffDouble(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
 {
-    if (a.type() == ValueType::COMPLEX || b.type() == ValueType::COMPLEX)
+    if (a.isComplex() || b.isComplex())
         return complexSetOp(a, b, CxSetOp::Diff, stable, alloc);
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
     auto setB = hashSetNoNaN(b, scratch.allocator());
@@ -635,21 +701,11 @@ Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *allo
             out.push_back(v);
     }
     if (!stable) keel::sort(out.begin(), out.end());
-    return Value::fromRow(out.as_ref(), alloc);
+    return Value::fromRow(out.as_ref(), alloc).orientVector(!isRowVecShape(a), alloc);
 }
 
-
-// ════════════════════════════════════════════════════════════════════════
-// Pack 16: setxor / allunique / numunique / ismembertol / uniquetol
-// ════════════════════════════════════════════════════════════════════════
-//
-// Builds on the same hash-set / sort+merge primitives used by `unique` /
-// `union` / `intersect`. The tolerant variants do an O(N²) sweep — fine
-// for the typical cell sizes (≤ 1e4) where these get called.
-
-Value setxor(const Value &a, const Value &b, keel::Allocator *alloc)
+Value setxorDouble(const Value &a, const Value &b, keel::Allocator *alloc)
 {
-    // Symmetric difference: { x : x in A xor x in B }.
     if (a.numel() == 0 && b.numel() == 0) return emptyRow(alloc);
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
@@ -667,106 +723,73 @@ Value setxor(const Value &a, const Value &b, keel::Allocator *alloc)
     return Value::fromRow(out.as_ref(), alloc);
 }
 
-Value allunique(const Value &x, keel::Allocator *alloc)
+template <typename KernelFn>
+void runBinarySetOp(const Value &aIn, const Value &bIn, bool stable, KernelFn &&kernel,
+                    SetOpKind idxKind, const char *fn, keel::MutArrayRef<Value> outs,
+                    keel::Allocator *alloc)
 {
-    const keel::usize n = x.numel();
-    if (n <= 1) return Value::logicalScalar(true, alloc);
-    keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64> seen(scratch.allocator());
-    seen.reserve(n);
-    const keel::f64 *p = x.doubleData();
-    for (keel::usize i = 0; i < n; ++i) {
-        if (keel::is_nan(p[i])) continue;
-        if (!seen.insert(p[i]))
-            return Value::logicalScalar(false, alloc);
-    }
-    return Value::logicalScalar(true, alloc);
+    if (outs.empty()) return;
+    const ValueType outType = ops::preservedSetOpType(aIn.type(), bIn.type());
+    const Value a = ops::widenToFloat64(aIn, alloc);
+    const Value b = ops::widenToFloat64(bIn, alloc);
+    Value res = kernel(a, b, stable, alloc);
+    if (outs.size() >= 2)
+        emitSetopIndices(idxKind, a, b, res, outs, alloc, fn);
+    outs[0] = ops::narrowDoubleToType(keel::move(res), outType, alloc);
 }
 
-Value numunique(const Value &x, keel::Allocator *alloc)
+Value runBinarySetOpSingle(const Value &aIn, const Value &bIn, bool stable,
+                           Value (*kernel)(const Value &, const Value &, bool, keel::Allocator *),
+                           keel::Allocator *alloc)
 {
-    const keel::usize n = x.numel();
-    if (n == 0) return Value::scalar(0.0, alloc);
-    keel::ArenaTemp scratch = keel::get_scratch(alloc);
-    keel::HashSet<keel::f64> seen(scratch.allocator());
-    seen.reserve(n);
-    keel::usize nanCount = 0;
-    const keel::f64 *p = x.doubleData();
-    for (keel::usize i = 0; i < n; ++i) {
-        if (keel::is_nan(p[i])) ++nanCount;
-        else seen.insert(p[i]);
-    }
-    return Value::scalar(keel::as<keel::f64>(seen.size() + nanCount), alloc);
+    Value out;
+    runBinarySetOp(aIn, bIn, stable, kernel, SetOpKind::Union, "", keel::MutArrayRef<Value>(&out, 1u), alloc);
+    return out;
 }
 
+} // namespace
 
-Value ismembertol(const Value &a, const Value &s, keel::f64 tol, keel::Allocator *mr)
+Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
 {
-    // Returns logical of size(a). For each a[i], true if there exists
-    // s[j] with |a[i] - s[j]| ≤ tol * max(1, |a|, |s|). Naive O(|a||s|).
-    auto r = createLike(a, ValueType::LOGICAL, mr);
-    const keel::usize na = a.numel(), ns = s.numel();
-    const keel::f64 *pa = a.doubleData();
-    const keel::f64 *ps = s.doubleData();
-    for (keel::usize i = 0; i < na; ++i) {
-        bool hit = false;
-        for (keel::usize j = 0; j < ns; ++j) {
-            if (nearlyEqualTol(pa[i], ps[j], tol)) { hit = true; break; }
-        }
-        r.logicalDataMut()[i] = hit ? 1 : 0;
-    }
-    return r;
+    return runBinarySetOpSingle(a, b, stable, setUnionDouble, alloc);
 }
 
-Value uniquetol(const Value &x, keel::f64 tol, keel::Allocator *mr)
+void setUnion(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *alloc)
 {
-    // reference engine convention (doc uniquetol): two values u and v are within
-    // tolerance iff
-    //     |u - v| <= tol * max(|A(:)|)
-    // i.e. an ABSOLUTE global tolerance scaled by the input's largest
-    // magnitude. Cluster representatives are kept in input/sort order
-    // and a candidate joins an existing cluster iff it is within
-    // tol*DS of the cluster's representative (i.e. the previously
-    // emitted unique value, since input is sorted ascending).
-    //
-    // Per-pair relative scaling (the previous nk behaviour) gave
-    // wildly different cluster counts on dense inputs because the
-    // scale shifted with each comparison.
-    const keel::usize n = x.numel();
-    if (n == 0) return emptyRow(mr);
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto vals = keel::Array<keel::f64>(scratch.allocator());
-    vals.reserve(n);
-    const keel::f64 *p = x.doubleData();
-    keel::f64 dataScale = 0.0;
-    for (keel::usize i = 0; i < n; ++i) {
-        vals.push_back(p[i]);
-        if (!keel::is_nan(p[i])) {
-            const keel::f64 m = keel::abs(p[i]);
-            if (m > dataScale) dataScale = m;
-        }
-    }
-    keel::sort(vals.begin(), vals.end(),
-              [](keel::f64 a, keel::f64 b) {
-                  if (keel::is_nan(b)) return !keel::is_nan(a);
-                  if (keel::is_nan(a)) return false;
-                  return a < b;
-              });
-    const keel::f64 tolAbs = tol * dataScale;
-    auto out = keel::Array<keel::f64>(scratch.allocator());
-    out.reserve(n);
-    for (keel::f64 v : vals) {
-        if (keel::is_nan(v)) {
-            // NaNs are unique to themselves -- always emit.
-            out.push_back(v);
-            continue;
-        }
-        if (out.empty() || keel::is_nan(out.back())
-            || keel::abs(v - out.back()) > tolAbs) {
-            out.push_back(v);
-        }
-    }
-    return Value::fromRow(out.as_ref(), mr);
+    runBinarySetOp(a, b, stable, setUnionDouble, SetOpKind::Union, "union", outs, alloc);
+}
+
+Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+{
+    return runBinarySetOpSingle(a, b, stable, setIntersectDouble, alloc);
+}
+
+void setIntersect(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *alloc)
+{
+    runBinarySetOp(a, b, stable, setIntersectDouble, SetOpKind::Intersect, "intersect", outs, alloc);
+}
+
+Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
+{
+    return runBinarySetOpSingle(a, b, stable, setDiffDouble, alloc);
+}
+
+void setDiff(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *alloc)
+{
+    runBinarySetOp(a, b, stable, setDiffDouble, SetOpKind::Setdiff, "setdiff", outs, alloc);
+}
+
+Value setxor(const Value &a, const Value &b, keel::Allocator *alloc)
+{
+    Value out;
+    setxor(a, b, keel::MutArrayRef<Value>(&out, 1u), alloc);
+    return out;
+}
+
+void setxor(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *alloc)
+{
+    auto k = [](const Value &aa, const Value &bb, bool, keel::Allocator *mr) { return setxorDouble(aa, bb, mr); };
+    runBinarySetOp(a, b, false, k, SetOpKind::Union, "setxor", outs, alloc);
 }
 
 } // namespace numkit::builtin

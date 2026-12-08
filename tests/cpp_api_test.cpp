@@ -147,6 +147,50 @@ TEST(OpsCppApiTest, ReductionsSetsAndLogical)
     EXPECT_EQ(tf.logicalData()[1], 0u);
     EXPECT_DOUBLE_EQ(loc(0), 2.0);
     EXPECT_DOUBLE_EQ(loc(1), 0.0);
+
+    // Type-preserving & orientation-preserving C++ unique / setops
+    Value i8Col = Value::matrix(4u, 1u, ValueType::INT8);
+    i8Col.int8DataMut()[0] = 3;
+    i8Col.int8DataMut()[1] = 1;
+    i8Col.int8DataMut()[2] = 3;
+    i8Col.int8DataMut()[3] = 2;
+    const Value u8 = nb::unique(i8Col);
+    EXPECT_EQ(u8.type(), ValueType::INT8);
+    EXPECT_EQ(u8.dims().rows(), 3u);
+    EXPECT_EQ(u8.dims().cols(), 1u);
+    EXPECT_EQ(u8.int8Data()[0], 1);
+    EXPECT_EQ(u8.int8Data()[2], 3);
+
+    Value f32Row = Value::matrix(1u, 3u, ValueType::SINGLE);
+    f32Row.singleDataMut()[0] = 5.0f;
+    f32Row.singleDataMut()[1] = 2.0f;
+    f32Row.singleDataMut()[2] = 5.0f;
+    const Value uf = nb::unique(f32Row);
+    EXPECT_EQ(uf.type(), ValueType::SINGLE);
+    EXPECT_EQ(uf.dims().rows(), 1u);
+    EXPECT_EQ(uf.dims().cols(), 2u);
+    EXPECT_FLOAT_EQ(uf.singleData()[0], 2.0f);
+
+    Value cQ = Value::fromString("ba");
+    Value cS = Value::fromString("abc");
+    const auto [tfChar, locChar] = nb::ismemberWithLoc(cQ, cS);
+    EXPECT_EQ(tfChar.logicalData()[0], 1u);
+    EXPECT_DOUBLE_EQ(locChar(0), 2.0);
+    EXPECT_DOUBLE_EQ(locChar(1), 1.0);
+
+    Value s1 = Value::matrix(1u, 3u, ValueType::INT16);
+    s1.int16DataMut()[0] = 3;
+    s1.int16DataMut()[1] = 1;
+    s1.int16DataMut()[2] = 2;
+    Value s2 = Value::matrix(1u, 3u, ValueType::INT16);
+    s2.int16DataMut()[0] = 2;
+    s2.int16DataMut()[1] = 4;
+    s2.int16DataMut()[2] = 1;
+    const Value si = nb::setIntersect(s1, s2);
+    EXPECT_EQ(si.type(), ValueType::INT16);
+    EXPECT_EQ(si.numel(), 2u);
+    EXPECT_EQ(si.int16Data()[0], 1);
+    EXPECT_EQ(si.int16Data()[1], 2);
 }
 
 TEST(OpsCppApiTest, DatatypesTextPolynomialsAndSpecialFunctions)

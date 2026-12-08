@@ -307,8 +307,23 @@ keel::Tuple<Value, Value, Value> uniqueRowsWithIndices(const Value &x, bool stab
 /// @param b Set array.
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `a`.
-/// @see unique, setIntersect
+/// @see unique, setIntersect, ismemberWithLoc, ismemberRows
 [[nodiscard]] Value ismember(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+
+/// @brief Tests membership with 1-based match indices (`[lia, loc] = ismember(a, b)`).
+/// @param a Query array.
+/// @param b Set array.
+/// @param mr Memory resource.
+/// @return Pair `{lia, loc}`.
+[[nodiscard]] keel::Pair<Value, Value> ismemberWithLoc(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+
+/// @brief Tests row-wise set membership (`[lia, loc] = ismember(A, B, 'rows')`).
+/// @param a Query 2-D matrix.
+/// @param b Set 2-D matrix.
+/// @param wantLoc True to populate the second element with 1-based row indices.
+/// @param mr Memory resource.
+/// @return Pair `{lia, loc}`.
+[[nodiscard]] keel::Pair<Value, Value> ismemberRows(const Value &a, const Value &b, bool wantLoc = true, keel::Allocator *mr = nullptr);
 
 /// @brief Tests membership for complex/general types with location indices (`[lia, loc] = ismember(...)`).
 /// @param a Query array.
@@ -327,6 +342,62 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @see setIntersect, setDiff
 [[nodiscard]] Value setUnion(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
 
+/// @brief Set union with optional index mappings (`[c, ia, ib] = union(a, b, ...)`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep occurrence order.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setUnion(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep occurrence order.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setUnion(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setUnion(a, b, stable, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
+/// @brief Row-wise set union (`[c, ia, ib] = union(A, B, 'rows')`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setUnionRows(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Matrix of sorted unique rows in `a` or `b`.
+[[nodiscard]] inline Value setUnionRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value out;
+    setUnionRows(a, b, keel::MutArrayRef<Value>(&out, 1u), mr);
+    return out;
+}
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setUnionRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setUnionRows(a, b, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
 /// @brief Set intersection of two arrays (`intersect(a, b)`).
 /// @param a First set array.
 /// @param b Second set array.
@@ -335,6 +406,62 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @return Common unique values.
 /// @see setUnion, setDiff
 [[nodiscard]] Value setIntersect(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
+
+/// @brief Set intersection with optional index mappings (`[c, ia, ib] = intersect(a, b, ...)`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep order.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setIntersect(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep order.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setIntersect(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setIntersect(a, b, stable, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
+/// @brief Row-wise set intersection (`[c, ia, ib] = intersect(A, B, 'rows')`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setIntersectRows(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Matrix of sorted unique rows common to `a` and `b`.
+[[nodiscard]] inline Value setIntersectRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value out;
+    setIntersectRows(a, b, keel::MutArrayRef<Value>(&out, 1u), mr);
+    return out;
+}
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setIntersectRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setIntersectRows(a, b, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
 
 /// @brief Set difference (`setdiff(a, b)`).
 /// @param a First set array.
@@ -345,6 +472,62 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @see setUnion, setxor
 [[nodiscard]] Value setDiff(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
 
+/// @brief Set difference with optional index mappings (`[c, ia] = setdiff(a, b, ...)`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep order.
+/// @param outs Output slots `{c}` / `{c, ia}`.
+/// @param mr Memory resource.
+void setDiff(const Value &a, const Value &b, bool stable, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param stable True to keep order.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}`.
+template <keel::usize N> requires (N == 2u)
+[[nodiscard]] inline ValueOut<N> setDiff(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setDiff(a, b, stable, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
+/// @brief Row-wise set difference (`[c, ia] = setdiff(A, B, 'rows')`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param outs Output slots `{c}` / `{c, ia}`.
+/// @param mr Memory resource.
+void setDiffRows(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Matrix of sorted unique rows in `a` not in `b`.
+[[nodiscard]] inline Value setDiffRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value out;
+    setDiffRows(a, b, keel::MutArrayRef<Value>(&out, 1u), mr);
+    return out;
+}
+
+/// @overload
+/// @tparam N Number of outputs (`2`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}`.
+template <keel::usize N> requires (N == 2u)
+[[nodiscard]] inline ValueOut<N> setDiffRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setDiffRows(a, b, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
 /// @brief Set exclusive OR (`setxor(a, b)`).
 /// @param a First set array.
 /// @param b Second set array.
@@ -352,6 +535,60 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @return Elements in either `a` or `b` but not both.
 /// @see setUnion, setIntersect
 [[nodiscard]] Value setxor(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+
+/// @brief Set exclusive OR with optional index mappings (`[c, ia, ib] = setxor(a, b)`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setxor(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First set array.
+/// @param b Second set array.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setxor(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setxor(a, b, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
+/// @brief Row-wise set exclusive OR (`[c, ia, ib] = setxor(A, B, 'rows')`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param outs Output slots `{c}` / `{c, ia}` / `{c, ia, ib}`.
+/// @param mr Memory resource.
+void setxorRows(const Value &a, const Value &b, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Matrix of sorted unique rows in `a` xor `b`.
+[[nodiscard]] inline Value setxorRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value out;
+    setxorRows(a, b, keel::MutArrayRef<Value>(&out, 1u), mr);
+    return out;
+}
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param a First 2-D matrix.
+/// @param b Second 2-D matrix.
+/// @param mr Memory resource.
+/// @return Tuple `{c, ia}` or `{c, ia, ib}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> setxorRows(const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    setxorRows(a, b, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
 
 /// @brief Groups numeric data into bins (`discretize(x, edges)`).
 /// @param x Data array.
@@ -375,6 +612,31 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @return Bin counts array.
 [[nodiscard]] Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *mr = nullptr);
 
+/// @brief Multi-output `histc` (`[n, bin] = histc(x, edges[, dim])`).
+/// @param x Data array.
+/// @param edges Bin edges vector.
+/// @param dim Operating dimension (`1`-based, ignored when `hasDim` is false).
+/// @param hasDim True when an explicit dimension was supplied.
+/// @param outs Output slots `{n}` or `{n, bin}`.
+/// @param mr Memory resource.
+void histc(const Value &x, const Value &edges, keel::i32 dim, bool hasDim, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2`).
+/// @param x Data array.
+/// @param edges Bin edges vector.
+/// @param dim Operating dimension (`1`-based, ignored when `hasDim` is false).
+/// @param hasDim True when an explicit dimension was supplied.
+/// @param mr Memory resource.
+/// @return Tuple `{n, bin}`.
+template <keel::usize N> requires (N == 2u)
+[[nodiscard]] inline ValueOut<N> histc(const Value &x, const Value &edges, keel::i32 dim = 0, bool hasDim = false, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    histc(x, edges, dim, hasDim, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
+
 /// @brief Computes histogram bin counts (`histcounts(x, edges)`).
 /// @param x Data array.
 /// @param edges Bin edges vector.
@@ -396,6 +658,33 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @param mr Memory resource.
 /// @return Bin counts array.
 [[nodiscard]] Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec, keel::Allocator *mr = nullptr);
+
+/// @brief Multi-output `histcounts` (`[n, edges, bin] = histcounts(...)`).
+/// @param x Data array.
+/// @param edgesIn Explicit bin edges (ignored when `haveEdges` is false).
+/// @param haveEdges True when `edgesIn` provides explicit edges.
+/// @param spec Automatic bin selection specification.
+/// @param norm Normalization scheme.
+/// @param outs Output slots `{n}` / `{n, edges}` / `{n, edges, bin}`.
+/// @param mr Memory resource.
+void histcounts(const Value &x, const Value &edgesIn, bool haveEdges, const HistBinSpec &spec, HistNorm norm, keel::MutArrayRef<Value> outs, keel::Allocator *mr = nullptr);
+
+/// @overload
+/// @tparam N Number of outputs (`2` or `3`).
+/// @param x Data array.
+/// @param edgesIn Explicit bin edges (ignored when `haveEdges` is false).
+/// @param haveEdges True when `edgesIn` provides explicit edges.
+/// @param spec Automatic bin selection specification.
+/// @param norm Normalization scheme.
+/// @param mr Memory resource.
+/// @return Tuple `{n, edges}` or `{n, edges, bin}`.
+template <keel::usize N> requires (N >= 2u && N <= 3u)
+[[nodiscard]] inline ValueOut<N> histcounts(const Value &x, const Value &edgesIn, bool haveEdges, const HistBinSpec &spec, HistNorm norm, keel::Allocator *mr = nullptr)
+{
+    Value buf[N];
+    histcounts(x, edgesIn, haveEdges, spec, norm, keel::MutArrayRef<Value>(buf, N), mr);
+    return moveValueOut<N>(buf);
+}
 
 /// @brief True if all elements in array are unique (`allunique(x)`).
 /// @param x Input array.

@@ -9,6 +9,7 @@
 #include <keel/memory.h>
 #include <keel/vmath.h>
 #include <numkit/builtin/elfun.hpp>
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/parallel_for.hpp>
 #include <numkit/value/error.hpp>
@@ -58,10 +59,10 @@ Value modRemImpl(const Value &a, const Value &b, Op op, keel::Allocator *mr)
     const bool bi = isIntegerType(b.type());
     if (!ai && !bi)
         return elementwiseDouble(a, b, op, mr);
-    Value ad = ai ? toDoubleValue(a, mr) : a;
-    Value bd = bi ? toDoubleValue(b, mr) : b;
+    Value ad = ai ? ops::toDoubleArray(a, mr) : a;
+    Value bd = bi ? ops::toDoubleArray(b, mr) : b;
     Value r = elementwiseDouble(ad, bd, op, mr);
-    return doubleToIntegerExact(r, ai ? a.type() : b.type(), mr);
+    return Value::convertSaturateRound(r, ai ? a.type() : b.type(), mr);
 }
 
 } // namespace
@@ -197,8 +198,8 @@ Value sign(const Value &x, Value *hint, keel::Allocator *mr)
         return out;
     }
     if (isIntegerType(x.type())) {
-        Value d = unaryDouble(toDoubleValue(x, mr), signOp, mr);
-        return doubleToIntegerExact(d, x.type(), mr);
+        Value d = unaryDouble(ops::toDoubleArray(x, mr), signOp, mr);
+        return Value::convertSaturateRound(d, x.type(), mr);
     }
     return vmath_detail::dispatchRealOnlyUnary(
         x, hint,
