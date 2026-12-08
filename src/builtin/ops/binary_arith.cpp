@@ -1,6 +1,246 @@
-#include "binary_ops_shared.hpp"
+#include <keel/algo.h>
+#include <keel/arena.h>
+#include <keel/array.h>
+#include <keel/atomic.h>
+#include <keel/complex.h>
+#include <keel/core.h>
+#include <keel/format.h>
+#include <keel/linalg.h>
+#include <keel/math.h>
+#include <keel/memory.h>
+#include <keel/vmath.h>
+#include <numkit/builtin/ops.hpp>
+#include <numkit/ops/binary_ops.hpp>
+#include <numkit/ops/blas3.hpp>
+#include <numkit/ops/coercions.hpp>
+#include <numkit/ops/helpers.hpp>
+#include <numkit/ops/la_solve.hpp>
+#include <numkit/value/argcheck.hpp>
+#include <numkit/value/error.hpp>
+#include <numkit/value/value.hpp>
 
 namespace numkit::builtin {
+
+namespace {
+
+inline bool sameShapeDoubleFastPath(const Value &a, const Value &b)
+{
+    return !a.isScalar() && !b.isScalar() && a.dims() == b.dims();
+}
+
+template <class ScalarOp>
+Value binaryDoubleFast(const Value &a, const Value &b, ops::detail::DoubleBinOp op,
+                       ScalarOp scalarOp, keel::Allocator *p)
+{
+    if (a.isScalar() && b.isScalar())
+        return Value::scalar(scalarOp(a.toScalar(), b.toScalar()), p);
+    if (sameShapeDoubleFastPath(a, b)) {
+        auto r = createLikeUninit(a, ValueType::DOUBLE, p);
+        const keel::f64 *da = a.doubleData();
+        const keel::f64 *db = b.doubleData();
+        keel::f64 *dst = r.doubleDataMut();
+        const keel::usize n = a.numel();
+        switch (op) {
+        case ops::detail::DoubleBinOp::Plus:    ops::detail::plusLoop(da, db, dst, n);    break;
+        case ops::detail::DoubleBinOp::Minus:   ops::detail::minusLoop(da, db, dst, n);   break;
+        case ops::detail::DoubleBinOp::Times:   ops::detail::timesLoop(da, db, dst, n);   break;
+        case ops::detail::DoubleBinOp::Rdivide: ops::detail::rdivideLoop(da, db, dst, n); break;
+        }
+        return r;
+    }
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 332");
+    if (outD.numel() == 0u)
+        return createForDims(outD, ValueType::DOUBLE, p);
+    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    if (cb.ndim <= 2) {
+        keel::usize outR = 1u, outC = 1u;
+        keel::usize effAR = 1u, effAC = 1u;
+        keel::usize effBR = 1u, effBC = 1u;
+        if (cb.ndim == 1) {
+            outR  = cb.dim[0];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+        } else if (cb.ndim == 2) {
+            outR  = cb.dim[0];
+            outC  = cb.dim[1];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effAC = (cb.strideA[1] == 0u) ? 1u : outC;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+            effBC = (cb.strideB[1] == 0u) ? 1u : outC;
+        }
+        auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
+        ops::detail::broadcastDoubleLoop(op, a.doubleData(), effAR, effAC,
+                                         b.doubleData(), effBR, effBC,
+                                         r.doubleDataMut(), outR, outC);
+        return r;
+    }
+    auto r = createForDimsUninit(outD, ValueType::DOUBLE, p);
+    runCoalescedBroadcast(a.doubleData(), a.dims(),
+                          b.doubleData(), b.dims(),
+                          r.doubleDataMut(), outD, scalarOp);
+    return r;
+}
+
+inline bool tryGetComplexOperandRaw(const Value &v, const void *&ptr,
+                                    ops::detail::ComplexOperandTag &tag) noexcept
+{
+    if (v.isComplex()) {
+        ptr = v.complexData();
+        tag = ops::detail::ComplexOperandTag::Complex;
+        return true;
+    }
+    if (v.type() == ValueType::DOUBLE) {
+        ptr = v.doubleData();
+        tag = ops::detail::ComplexOperandTag::Double;
+        return true;
+    }
+    if (v.type() == ValueType::SINGLE) {
+        ptr = v.singleData();
+        tag = ops::detail::ComplexOperandTag::Single;
+        return true;
+    }
+    return false;
+}
+
+inline const void *advanceComplexRaw(const void *p, ops::detail::ComplexOperandTag t, keel::usize off) noexcept
+{
+    switch (t) {
+    case ops::detail::ComplexOperandTag::Complex: return static_cast<const keel::c64 *>(p) + off;
+    case ops::detail::ComplexOperandTag::Double:  return static_cast<const keel::f64 *>(p) + off;
+    case ops::detail::ComplexOperandTag::Single:  return static_cast<const keel::f32 *>(p) + off;
+    }
+    return p;
+}
+
+template <class ScalarOp>
+Value binaryComplexFast(const Value &a, const Value &b, ops::detail::ComplexBinOp op,
+                        ScalarOp scalarOp, keel::Allocator *p)
+{
+    const bool outSingle = a.isSingleComplex() || a.type() == ValueType::SINGLE ||
+                           b.isSingleComplex() || b.type() == ValueType::SINGLE;
+
+    const void *pa = nullptr;
+    const void *pb = nullptr;
+    ops::detail::ComplexOperandTag ta = ops::detail::ComplexOperandTag::Complex;
+    ops::detail::ComplexOperandTag tb = ops::detail::ComplexOperandTag::Complex;
+    if (!tryGetComplexOperandRaw(a, pa, ta) || !tryGetComplexOperandRaw(b, pb, tb))
+        return elementwiseComplex(a, b, scalarOp, p);
+
+    if (a.isScalar() && b.isScalar()) {
+        const keel::c64 ca = a.isComplex() ? a.toComplex() : keel::c64(a.toScalar(), 0.0);
+        const keel::c64 cb = b.isComplex() ? b.toComplex() : keel::c64(b.toScalar(), 0.0);
+        const keel::c64 res = scalarOp(ca, cb);
+        if (res.imag() == 0.0) {
+            if (outSingle) {
+                Value sr = Value::matrixUninit(1u, 1u, ValueType::SINGLE, p);
+                sr.singleDataMut()[0] = keel::as<keel::f32>(res.real());
+                return sr;
+            }
+            return Value::scalar(res.real(), p);
+        }
+        Value cr = Value::complexScalar(res, p);
+        if (outSingle) cr.setSingleComplex(true);
+        return cr;
+    }
+
+    if (!a.isScalar() && !b.isScalar() && a.dims() == b.dims()) {
+        auto r = createLikeUninit(a, ValueType::COMPLEX, p);
+        if (outSingle) r.setSingleComplex(true);
+        const keel::usize n = a.numel();
+        const bool anyImag = ops::detail::broadcastComplexLoop(
+            op, pa, ta, n, 1u, pb, tb, n, 1u, r.complexDataMut(), n, 1u);
+        if (anyImag)
+            return r;
+        return ops::narrowComplexIfReal(r, p);
+    }
+
+    Dims outD;
+    validateBroadcastDimsOrThrow(a, b, outD, "line 454");
+    if (outD.numel() == 0u)
+        return createForDims(outD, outSingle ? ValueType::SINGLE : ValueType::DOUBLE, p);
+    const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
+    auto r = createForDimsUninit(outD, ValueType::COMPLEX, p);
+    if (outSingle) r.setSingleComplex(true);
+
+    if (cb.ndim <= 2) {
+        keel::usize outR = 1u, outC = 1u;
+        keel::usize effAR = 1u, effAC = 1u;
+        keel::usize effBR = 1u, effBC = 1u;
+        if (cb.ndim == 1) {
+            outR  = cb.dim[0];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+        } else if (cb.ndim == 2) {
+            outR  = cb.dim[0];
+            outC  = cb.dim[1];
+            effAR = (cb.strideA[0] == 1u) ? outR : 1u;
+            effAC = (cb.strideA[1] == 0u) ? 1u : outC;
+            effBR = (cb.strideB[0] == 1u) ? outR : 1u;
+            effBC = (cb.strideB[1] == 0u) ? 1u : outC;
+        }
+        const bool anyImag = ops::detail::broadcastComplexLoop(
+            op, pa, ta, effAR, effAC, pb, tb, effBR, effBC, r.complexDataMut(), outR, outC);
+        if (anyImag)
+            return r;
+        return ops::narrowComplexIfReal(r, p);
+    }
+
+    // Rank >= 3 non-coalescing N-D broadcast: parallel outer slices + SIMD inner span!
+    const keel::usize D0   = cb.dim[0];
+    const keel::usize stA0 = cb.strideA[0];
+    const keel::usize stB0 = cb.strideB[0];
+    keel::usize outerSlices = 1u;
+    for (keel::i32 k = 1; k < cb.ndim; ++k) outerSlices *= cb.dim[k];
+    keel::c64 *dst = r.complexDataMut();
+    keel::Atomic<keel::u8> anyImag(0u);
+    const keel::usize total = outerSlices * D0;
+    const keel::usize thresh = (total >= (numkit::detail::kCheapElementwiseThreshold / 2u) && outerSlices >= 2u)
+        ? 2u : (outerSlices + 1u);
+    numkit::detail::parallel_for(outerSlices, thresh,
+        [&](keel::usize s0, keel::usize s1) {
+            bool localImag = false;
+            keel::usize coord[Dims::kMaxRank];
+            keel::usize rem = s0;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                coord[k] = rem % cb.dim[k];
+                rem /= cb.dim[k];
+            }
+            keel::usize aBase = 0u, bBase = 0u;
+            for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                aBase += coord[k] * cb.strideA[k];
+                bBase += coord[k] * cb.strideB[k];
+            }
+            for (keel::usize s = s0; s < s1; ++s) {
+                if (ops::detail::complexSpanLoop(op,
+                                                 advanceComplexRaw(pa, ta, aBase), ta, stA0,
+                                                 advanceComplexRaw(pb, tb, bBase), tb, stB0,
+                                                 dst + s * D0, D0)) {
+                    localImag = true;
+                }
+                for (keel::i32 k = 1; k < cb.ndim; ++k) {
+                    if (++coord[k] < cb.dim[k]) {
+                        aBase += cb.strideA[k];
+                        bBase += cb.strideB[k];
+                        break;
+                    }
+                    coord[k] = 0u;
+                    aBase -= (cb.dim[k] - 1u) * cb.strideA[k];
+                    bBase -= (cb.dim[k] - 1u) * cb.strideB[k];
+                }
+            }
+            if (localImag && anyImag.load(keel::MemoryOrder::Relaxed) == 0u)
+                anyImag.store(1u, keel::MemoryOrder::Relaxed);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
+
+    if (anyImag.load(keel::MemoryOrder::Relaxed) != 0u)
+        return r;
+    return ops::narrowComplexIfReal(r, p);
+}
+
+
+} // namespace
 
 // ════════════════════════════════════════════════════════════════════════
 // Public API — binary operators
@@ -15,7 +255,8 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
         return emptyArithResult(a, b, p);
     // reference engine auto-coerces logical to double for arithmetic. See BUGS.md #24.
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return plus(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return plus(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                    b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isComplex() || b.isComplex())
         return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Plus,
                                  [](keel::c64 x, keel::c64 y) { return x + y; }, p);
@@ -25,22 +266,10 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
     }
     if (a.isChar() && b.isChar())
         return Value::fromString(keel::format("{}{}", a.toString(), b.toString()), p);
-    if (a.isChar() && b.type() == ValueType::DOUBLE) {
-        auto ca = createLike(a, ValueType::DOUBLE, p);
-        const char *cd = a.charData();
-        keel::f64 *dd = ca.doubleDataMut();
-        for (keel::usize i = 0; i < a.numel(); ++i)
-            dd[i] = keel::as<keel::f64>(keel::as<keel::u8>(cd[i]));
-        return elementwiseDouble(ca, b, [](keel::f64 x, keel::f64 y) { return x + y; }, p);
-    }
-    if (a.type() == ValueType::DOUBLE && b.isChar()) {
-        auto cb = createLike(b, ValueType::DOUBLE, p);
-        const char *cd = b.charData();
-        keel::f64 *dd = cb.doubleDataMut();
-        for (keel::usize i = 0; i < b.numel(); ++i)
-            dd[i] = keel::as<keel::f64>(keel::as<keel::u8>(cd[i]));
-        return elementwiseDouble(a, cb, [](keel::f64 x, keel::f64 y) { return x + y; }, p);
-    }
+    if (a.isChar() && b.type() == ValueType::DOUBLE)
+        return elementwiseDouble(ops::toDoubleArray(a, p), b, [](keel::f64 x, keel::f64 y) { return x + y; }, p);
+    if (a.type() == ValueType::DOUBLE && b.isChar())
+        return elementwiseDouble(a, ops::toDoubleArray(b, p), [](keel::f64 x, keel::f64 y) { return x + y; }, p);
     if (a.isString() && b.isString())
         return Value::stringScalar(keel::format("{}{}", a.toString(), b.toString()), p);
     if (a.isString() && b.isChar())
@@ -52,7 +281,8 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isNumeric() && b.isString())
         return Value::stringScalar(keel::format("{}{}", a.toScalar(), b.toString()), p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return plus(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return plus(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                    b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     {
         auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateAdd(x, y); }, p);
         if (!r.isUnset()) return r;
@@ -66,9 +296,11 @@ Value minus(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return minus(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return minus(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                     b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return minus(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return minus(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                     b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isComplex() || b.isComplex())
         return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Minus,
                                  [](keel::c64 x, keel::c64 y) { return x - y; }, p);
@@ -89,9 +321,11 @@ Value times(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return times(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return times(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                     b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return times(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return times(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                     b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isComplex() || b.isComplex())
         return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Times,
                                  [](keel::c64 x, keel::c64 y) { return x * y; }, p);
@@ -106,243 +340,6 @@ Value times(const Value &a, const Value &b, keel::Allocator *mr)
     throw Error("Unsupported types for .*", 0, 0, "times", "", "numkit:times:unsupportedTypes");
 }
 
-namespace {
-
-inline ops::MatrixTranspose toBlasTransReal(keel::u8 tr) noexcept
-{
-    return (tr == 0u) ? ops::MatrixTranspose::NoTrans : ops::MatrixTranspose::Trans;
-}
-
-inline ops::MatrixTranspose toBlasTransCx(keel::u8 tr) noexcept
-{
-    if (tr == 1u) return ops::MatrixTranspose::Trans;
-    if (tr == 2u) return ops::MatrixTranspose::ConjTrans;
-    return ops::MatrixTranspose::NoTrans;
-}
-
-inline Value applyExplicitTransposeIfNeeded(const Value &v, keel::u8 tr, keel::Allocator *p)
-{
-    if (tr == 1u) return transpose(v, p);
-    if (tr == 2u) return ctranspose(v, p);
-    return v;
-}
-
-} // namespace
-
-Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8 transB,
-                       keel::Allocator *mr)
-{
-    keel::Allocator *p = mr;
-
-    if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return mtimesTransposed(coerceLogicalToDouble(a, p), transA, coerceLogicalToDouble(b, p), transB, p);
-    if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return mtimesTransposed(coerceCharToDouble(a, p), transA, coerceCharToDouble(b, p), transB, p);
-
-    if ((a.dims().is3D() || b.dims().is3D() || a.dims().ndim() > 2 || b.dims().ndim() > 2)
-        && !a.isScalar() && !b.isScalar()) {
-        if (transA != 0u || transB != 0u) {
-            // reference engine: transpose/ctranspose throws its own ND error before mtimes
-            Value ta = applyExplicitTransposeIfNeeded(a, transA, p);
-            Value tb = applyExplicitTransposeIfNeeded(b, transB, p);
-            return mtimesTransposed(ta, 0u, tb, 0u, p);
-        }
-        throw Error("MTIMES is not supported for N-D arrays",
-                     0, 0, "mtimes", "", "numkit:mtimes:notSupportedND");
-    }
-
-    if (a.isScalar() || b.isScalar()) {
-        if (transA != 0u || transB != 0u) {
-            Value ta = applyExplicitTransposeIfNeeded(a, transA, p);
-            Value tb = applyExplicitTransposeIfNeeded(b, transB, p);
-            return mtimesTransposed(ta, 0u, tb, 0u, p);
-        }
-        if (a.isEmpty() || b.isEmpty())
-            return emptyArithResult(a, b, p);
-        if (a.isComplex() || b.isComplex())
-            return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Times,
-                                     [](keel::c64 x, keel::c64 y) { return x * y; }, p);
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateMul(x, y); }, p);
-        if (!r.isUnset()) return r;
-        if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE)
-            return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Times,
-                                    [](keel::f64 x, keel::f64 y) { return x * y; }, p);
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x * y; }, p);
-    }
-
-    const keel::usize aR = a.dims().rows(), aC = a.dims().cols();
-    const keel::usize bR = b.dims().rows(), bC = b.dims().cols();
-    const keel::usize M  = (transA == 0u) ? aR : aC;
-    const keel::usize Ka = (transA == 0u) ? aC : aR;
-    const keel::usize Kb = (transB == 0u) ? bR : bC;
-    const keel::usize N  = (transB == 0u) ? bC : bR;
-    if (Ka != Kb)
-        throw Error("Inner matrix dimensions must agree", 0, 0, "mtimes", "", "numkit:innerdim");
-    const keel::usize K = Ka;
-
-    if (a.isComplex() || b.isComplex()) {
-        const bool outSingle = a.isSingleComplex() || a.type() == ValueType::SINGLE ||
-                               b.isSingleComplex() || b.type() == ValueType::SINGLE;
-        if (M == 0u || N == 0u || K == 0u) {
-            auto z = Value::matrix(M, N, outSingle ? ValueType::SINGLE : ValueType::DOUBLE, p);
-            return z;
-        }
-        keel::ArenaTemp scratch = keel::get_scratch(p);
-        keel::Array<keel::c64> scratchA(scratch.allocator()), scratchB(scratch.allocator());
-        auto getCxPtr = [](const Value &v, keel::Array<keel::c64> &buf) -> const keel::c64 * {
-            if (v.isComplex()) return v.complexData();
-            const keel::usize n = v.numel();
-            buf.resize(n);
-            keel::c64 *dst = buf.data();
-            if (v.type() == ValueType::DOUBLE) {
-                const keel::f64 *src = v.doubleData();
-                numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold / 2u,
-                    [=](keel::usize s, keel::usize e) {
-                        for (keel::usize i = s; i < e; ++i) dst[i] = keel::c64(src[i], 0.0);
-                    }, numkit::detail::kElementwiseMaxWorkers);
-            } else if (v.type() == ValueType::SINGLE) {
-                const keel::f32 *src = v.singleData();
-                numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold / 2u,
-                    [=](keel::usize s, keel::usize e) {
-                        for (keel::usize i = s; i < e; ++i) dst[i] = keel::c64(keel::as<keel::f64>(src[i]), 0.0);
-                    }, numkit::detail::kElementwiseMaxWorkers);
-            } else {
-                v.copyAsComplex({dst, n});
-            }
-            return dst;
-        };
-        const keel::c64 *ap = getCxPtr(a, scratchA);
-        const keel::c64 *bp = getCxPtr(b, scratchB);
-        auto r = Value::complexMatrixUninit(M, N, p);
-        if (outSingle) r.setSingleComplex(true);
-        ops::gemm<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
-                             M, N, K,
-                             keel::c64(1.0, 0.0), ap, aR,
-                             bp, bR,
-                             keel::c64(0.0, 0.0), r.complexDataMut(), M);
-        if (keel::vmath::all_imag_zero(r.complexData(), M * N))
-            return narrowComplex(keel::move(r), p);
-        return r;
-    }
-
-    if ((a.type() == ValueType::SINGLE || b.type() == ValueType::SINGLE) &&
-        (a.type() == ValueType::SINGLE || a.type() == ValueType::DOUBLE) &&
-        (b.type() == ValueType::SINGLE || b.type() == ValueType::DOUBLE)) {
-        if (M == 0u || N == 0u || K == 0u)
-            return Value::matrix(M, N, ValueType::SINGLE, p);
-        auto r = Value::matrixUninit(M, N, ValueType::SINGLE, p);
-        keel::f32 *rd = r.singleDataMut();
-        if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-            ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                 M, N, K,
-                                 1.0f, a.singleData(), aR,
-                                 b.singleData(), bR,
-                                 0.0f, rd, M);
-            return r;
-        }
-        keel::ArenaTemp scratch = keel::get_scratch(p);
-        keel::Array<keel::f32> afScratch(scratch.allocator()), bfScratch(scratch.allocator());
-        const keel::f32 *afPtr = nullptr;
-        if (a.type() == ValueType::SINGLE) {
-            afPtr = a.singleData();
-        } else {
-            const keel::usize na = aR * aC;
-            afScratch.resize(na);
-            const keel::f64 *ad = a.doubleData();
-            for (keel::usize i = 0; i < na; ++i) afScratch[i] = keel::as<keel::f32>(ad[i]);
-            afPtr = afScratch.data();
-        }
-        const keel::f32 *bfPtr = nullptr;
-        if (b.type() == ValueType::SINGLE) {
-            bfPtr = b.singleData();
-        } else {
-            const keel::usize nb = bR * bC;
-            bfScratch.resize(nb);
-            const keel::f64 *bd = b.doubleData();
-            for (keel::usize i = 0; i < nb; ++i) bfScratch[i] = keel::as<keel::f32>(bd[i]);
-            bfPtr = bfScratch.data();
-        }
-        ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                             M, N, K,
-                             1.0f, afPtr, aR,
-                             bfPtr, bR,
-                             0.0f, rd, M);
-        return r;
-    }
-
-    if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-        if (M == 0u || N == 0u || K == 0u)
-            return Value::matrix(M, N, ValueType::DOUBLE, p);
-        auto r = Value::matrixUninit(M, N, ValueType::DOUBLE, p);
-        ops::gemm<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
-                             M, N, K,
-                             1.0, a.doubleData(), aR,
-                             b.doubleData(), bR,
-                             0.0, r.doubleDataMut(), M);
-        return r;
-    }
-    throw Error("Unsupported types for *", 0, 0, "mtimes", "", "numkit:mtimes:unsupportedTypes");
-}
-
-Value mtimesAccumulate(Value &acc, bool isAdd,
-                       const Value &a, keel::u8 transA, const Value &b, keel::u8 transB,
-                       keel::Allocator *mr)
-{
-    keel::Allocator *p = mr;
-    // Fast in-place GEMM `acc = acc +/- op(A) * op(B)` when `acc` is a uniquely-owned
-    // 2D matrix of matching shape and type (DOUBLE, SINGLE, or COMPLEX) and aliases neither a nor b.
-    if (!a.isScalar() && !b.isScalar() && !acc.isScalar()
-        && a.dims().ndim() == 2 && b.dims().ndim() == 2 && acc.dims().ndim() == 2
-        && acc.hasHeap() && acc.heapRefCount() == 1) {
-        const keel::usize aR = a.dims().rows(), aC = a.dims().cols();
-        const keel::usize bR = b.dims().rows(), bC = b.dims().cols();
-        const keel::usize M  = (transA == 0u) ? aR : aC;
-        const keel::usize Ka = (transA == 0u) ? aC : aR;
-        const keel::usize Kb = (transB == 0u) ? bR : bC;
-        const keel::usize N  = (transB == 0u) ? bC : bR;
-        if (Ka == Kb && M > 0u && N > 0u && Ka > 0u
-            && acc.dims().rows() == M && acc.dims().cols() == N
-            && (!a.hasHeap() || acc.rawData() != a.rawData())
-            && (!b.hasHeap() || acc.rawData() != b.rawData())) {
-            const keel::usize K = Ka;
-            if (acc.type() == ValueType::DOUBLE
-                && a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
-                ops::gemm<keel::f64>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                     M, N, K,
-                                     isAdd ? 1.0 : -1.0, a.doubleData(), aR,
-                                     b.doubleData(), bR,
-                                     1.0, acc.doubleDataMut(), M);
-                return keel::move(acc);
-            }
-            if (acc.type() == ValueType::SINGLE
-                && a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
-                ops::gemm<keel::f32>(toBlasTransReal(transA), toBlasTransReal(transB),
-                                     M, N, K,
-                                     isAdd ? 1.0f : -1.0f, a.singleData(), aR,
-                                     b.singleData(), bR,
-                                     1.0f, acc.singleDataMut(), M);
-                return keel::move(acc);
-            }
-            if (acc.isComplex() && a.isComplex() && b.isComplex()) {
-                ops::gemm<keel::c64>(toBlasTransCx(transA), toBlasTransCx(transB),
-                                     M, N, K,
-                                     keel::c64(isAdd ? 1.0 : -1.0, 0.0), a.complexData(), aR,
-                                     b.complexData(), bR,
-                                     keel::c64(1.0, 0.0), acc.complexDataMut(), M);
-                if (keel::vmath::all_imag_zero(acc.complexData(), M * N))
-                    return narrowComplex(keel::move(acc), p);
-                return keel::move(acc);
-            }
-        }
-    }
-    Value prod = mtimesTransposed(a, transA, b, transB, p);
-    return isAdd ? plus(acc, prod, p) : minus(acc, prod, p);
-}
-
-Value mtimes(const Value &a, const Value &b, keel::Allocator *mr)
-{
-    return mtimesTransposed(a, 0u, b, 0u, mr);
-}
 
 Value rdivide(const Value &a, const Value &b, keel::Allocator *mr)
 {
@@ -350,9 +347,11 @@ Value rdivide(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return rdivide(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return rdivide(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                       b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return rdivide(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return rdivide(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                       b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isComplex() || b.isComplex())
         return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Rdivide,
                                  [](keel::c64 x, keel::c64 y) { return x / y; }, p);
@@ -371,85 +370,6 @@ Value rdivide(const Value &a, const Value &b, keel::Allocator *mr)
 Value ldivide(const Value &a, const Value &b, keel::Allocator *mr)
 {
     return rdivide(b, a, mr);
-}
-
-Value mrdivide(const Value &a, const Value &b, keel::Allocator *mr)
-{
-    keel::Allocator *p = mr;
-    if (a.isEmpty() || b.isEmpty())
-        return emptyArithResult(a, b, p);
-    // Non-numeric operands (string/cell/struct scalars included) are
-    // rejected before any fast path — the reference's mustBeNumeric-
-    // CharOrLogical class (probed R2025b).
-    checkSolveOperandClass(a, "mrdivide");
-    checkSolveOperandClass(b, "mrdivide");
-    if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return mrdivide(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
-    if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return mrdivide(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
-    // Integer operands divide elementwise only with scalar expansion;
-    // matrix/matrix integer division is matrix solve, which the reference
-    // rejects as a separate integer-linear-algebra class — fall through
-    // to matrixSolve's gate instead of silently dividing elementwise.
-    if (a.isScalar() || b.isScalar()) {
-        auto r = dispatchIntegerBinaryOp(a, b, [](auto x, auto y) { return saturateDiv(x, y); }, p);
-        if (!r.isUnset()) return r;
-    }
-    if (b.isScalar()) {
-        if (a.isComplex() || b.isComplex())
-            return binaryComplexFast(a, b, ops::detail::ComplexBinOp::Rdivide,
-                                     [](keel::c64 x, keel::c64 y) { return x / y; }, p);
-        if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE)
-            return binaryDoubleFast(a, b, ops::detail::DoubleBinOp::Rdivide,
-                                    [](keel::f64 x, keel::f64 y) { return x / y; }, p);
-        return elementwiseDouble(a, b, [](keel::f64 x, keel::f64 y) { return x / y; }, p);
-    }
-    if (a.isScalar() && !b.isScalar()) {
-        if (b.dims().ndim() > 2)
-            return rdivide(a, b, p);
-        if (b.dims().cols() != 1) {
-            throw Error("mrdivide: matrix dimensions must agree",
-                        0, 0, "mrdivide", "", "numkit:mrdivide:dim");
-        }
-    }
-    Value Bt = ctranspose(b, p);
-    Value At = ctranspose(a, p);
-    // Solve X = (B'\A')' directly with mrdivide's own voice (operands
-    // are non-scalar matrices here, so this is exactly mldivide's tail).
-    Value Y  = matrixSolve(Bt, At, "mrdivide", p);
-    return ctranspose(Y, p);
-}
-
-Value mldivide(const Value &a, const Value &b, keel::Allocator *mr)
-{
-    keel::Allocator *p = mr;
-    if (a.isEmpty() || b.isEmpty())
-        return emptyArithResult(a, b, p);
-    // Non-numeric operands (string/cell/struct scalars included) are
-    // rejected before any fast path — the reference's mustBeNumeric-
-    // CharOrLogical class (probed R2025b).
-    checkSolveOperandClass(a, "mldivide");
-    checkSolveOperandClass(b, "mldivide");
-    if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return mldivide(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
-    if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return mldivide(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
-    if (a.isScalar() && b.isScalar()) {
-        if (a.isComplex() || b.isComplex()) {
-            keel::c64 ca = a.isComplex() ? a.complexData()[0] : keel::c64(a.doubleData()[0], 0.0);
-            keel::c64 cb = b.isComplex() ? b.complexData()[0] : keel::c64(b.doubleData()[0], 0.0);
-            keel::c64 res = cb / ca;
-            return narrowIfReal(Value::complexScalar(res.real(), res.imag(), p), p);
-        }
-        return Value::scalar(b.toScalar() / a.toScalar(), p);
-    }
-    if (a.isScalar() && !b.isScalar()) {
-        if (a.isComplex() || b.isComplex())
-            return binaryComplexFast(b, a, ops::detail::ComplexBinOp::Rdivide,
-                                     [](keel::c64 x, keel::c64 y) { return x / y; }, p);
-        return elementwiseDouble(b, a, [](keel::f64 x, keel::f64 y) { return x / y; }, p);
-    }
-    return matrixSolve(a, b, "mldivide", p);
 }
 
 

@@ -319,7 +319,6 @@ target_include_directories(numkit_ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/datatypes
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/elfun
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/elmat
-        ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/ops
         ${CMAKE_CURRENT_SOURCE_DIR}/include/numkit/builtin/detail/polyfun
 )
 

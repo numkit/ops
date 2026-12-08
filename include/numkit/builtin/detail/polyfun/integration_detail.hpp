@@ -26,10 +26,6 @@ using ::stem::quad::kKronrodX;
 using ::stem::quad::kKronrodW;
 using ::stem::quad::kGaussW;
 
-// Copy any numeric/logical Value to a fresh DOUBLE Value (used by every
-// cumtrapz/trapz path that needs a real double buffer).
-Value toDoubleCopy(const Value &x, keel::Allocator *mr);
-
 // N-D gradient: one gradient per dimension, up to `nout`, spacings in `hs`.
 keel::Array<Value> gradientND(const Value &f, const keel::f64 *hs, keel::usize nh,
                                    keel::usize nout, keel::Allocator *mr);

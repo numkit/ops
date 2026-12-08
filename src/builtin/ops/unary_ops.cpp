@@ -11,11 +11,83 @@
 #include <numkit/value/error.hpp>
 
 #include <numkit/ops/helpers.hpp>
-
-
-#include "unary_ops_detail.hpp"
+#include <numkit/builtin/detail/ops/transpose_kernels.hpp>
 
 namespace numkit::builtin {
+
+namespace {
+
+Value transpose2D(const Value &x, bool conjugate, const char *fnName,
+                  keel::Allocator *p)
+{
+    if (x.dims().is3D())
+        throw Error("transpose is not defined for N-D arrays",
+                    0, 0, fnName, "", "numkit:transpose:3DInput");
+    const keel::usize rows = x.dims().rows(), cols = x.dims().cols();
+    const ValueType t = x.type();
+
+    if (t == ValueType::COMPLEX) {
+        if (x.isScalar()) {
+            auto r = Value::complexScalar(conjugate ? keel::conj(x.toComplex())
+                                                    : x.toComplex(), p);
+            if (x.isSingleComplex()) r.setSingleComplex(true);
+            return r;
+        }
+        auto r = Value::complexMatrixUninit(cols, rows, p);
+        if (x.isSingleComplex()) r.setSingleComplex(true);
+        if (rows > 0 && cols > 0)
+            detail::transposeComplex2D(x.complexData(), r.complexDataMut(), rows, cols, conjugate);
+        return r;
+    }
+
+    if (t == ValueType::CELL) {
+        auto r = Value::cell(cols, rows, p);
+        for (keel::usize i = 0; i < rows; ++i)
+            for (keel::usize j = 0; j < cols; ++j)
+                r.cellAt(i * cols + j) = x.cellAt(j * rows + i);
+        return r;
+    }
+
+    if (t == ValueType::OBJECT)
+        return x.objectTranspose(p);
+
+    if (t == ValueType::STRING) {
+        if (x.isScalar())
+            return x;
+        auto r = Value::stringArray(cols, rows, p);
+        for (keel::usize i = 0; i < rows; ++i)
+            for (keel::usize j = 0; j < cols; ++j)
+                r.stringElemSet(i * cols + j, x.stringElem(j * rows + i));
+        return r;
+    }
+
+    if (t == ValueType::STRUCT) {
+        if (!x.isStructArray())
+            return x;
+        auto r = Value::structArray(cols, rows, p);
+        for (const auto &fn : x.fieldNamesInOrder())
+            r.setFieldAll(fn, Value());
+        for (keel::usize i = 0; i < rows; ++i)
+            for (keel::usize j = 0; j < cols; ++j)
+                for (auto entry : x.structArrayElem(j * rows + i))
+                    r.setField(i * cols + j, entry.key, entry.value);
+        return r;
+    }
+
+    if (t == ValueType::FUNC_HANDLE)
+        throw Error("Transpose not supported for this type",
+                    0, 0, fnName, "", "numkit:transpose:unsupportedType");
+
+    if (t == ValueType::DOUBLE && x.isScalar())
+        return Value::scalar(x.toScalar(), p);
+    const keel::usize es = elementSize(t);
+    auto r = Value::matrixUninit(cols, rows, t, p);
+    if (rows > 0 && cols > 0)
+        detail::transposeBytes2D(x.rawData(), r.rawDataMut(), rows, cols, es);
+    return r;
+}
+
+} // namespace
 
 // ════════════════════════════════════════════════════════════════════════
 // Public API — unary operators

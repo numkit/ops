@@ -10,12 +10,12 @@
 #include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
+#include <stem/interp.h>
 #include <stem/poly.h>
 #include <keel/ref.h>
 
 #include <numkit/builtin/polyfun.hpp>
 #include <numkit/ops/helpers.hpp>
-#include <numkit/ops/poly_helpers.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/value/value.hpp>
 
@@ -25,6 +25,37 @@
 #include "polynomials_detail.hpp"
 
 namespace numkit::builtin {
+
+namespace {
+
+using detail::readPolyAsDouble;
+
+keel::Array<keel::c64> readVecAsComplex(const Value &v, const char *fn, keel::Allocator *mr)
+{
+    if (!v.dims().isVector() && !v.isScalar() && !v.isEmpty())
+        throw Error(keel::format("{}: argument must be a vector", fn),
+                     0, 0, fn, "", keel::format("numkit:{}:notVector", fn));
+    return v.toComplexArray(mr);
+}
+
+Value realColIfFlat(const keel::c64 *v, keel::usize n, keel::Allocator *mr)
+{
+    bool anyComplex = false;
+    for (keel::usize i = 0; i < n; ++i)
+        if (keel::abs(v[i].imag()) > 1e-12 * (keel::abs(v[i].real()) + 1.0)) {
+            anyComplex = true;
+            break;
+        }
+    if (!anyComplex) {
+        auto out = Value::matrixUninit(n, 1, ValueType::DOUBLE, mr);
+        if (n > 0)
+            keel::vmath::real(v, out.doubleDataMut(), n);
+        return out;
+    }
+    return Value::fromCol(keel::ArrayRef<keel::c64>(v, n), mr);
+}
+
+} // namespace
 
 Value roots(const Value &p, keel::Allocator *mr)
 {
@@ -76,7 +107,7 @@ Value polyder(const Value &p, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto pv = readPolyAsDouble(p, "polyder", scratch.allocator());
     auto deriv = stem::poly::deriv(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), scratch.allocator());
-    return rowFromVec(deriv.data(), deriv.size(), mr);
+    return Value::fromRow(deriv.as_ref(), mr);
 }
 
 keel::Tuple<Value, Value>
@@ -91,8 +122,8 @@ polyder(const Value &b, const Value &a, keel::Allocator *mr)
     if (!res.is_ok())
         throw Error("polyder: denominator polynomial must be non-zero",
                      0, 0, "polyder", "", "numkit:polyder:zeroDenom");
-    return keel::make_tuple(rowFromVec(res->num.data(), res->num.size(), mr),
-                           rowFromVec(res->den.data(), res->den.size(), mr));
+    return keel::make_tuple(Value::fromRow(res->num.as_ref(), mr),
+                           Value::fromRow(res->den.as_ref(), mr));
 }
 
 Value polyint(const Value &p, keel::f64 k, keel::Allocator *mr)
@@ -100,7 +131,7 @@ Value polyint(const Value &p, keel::f64 k, keel::Allocator *mr)
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     auto pv = readPolyAsDouble(p, "polyint", scratch.allocator());
     auto r = stem::poly::integ(keel::ArrayRef<keel::f64>(pv.data(), pv.size()), k, scratch.allocator());
-    return rowFromVec(r.data(), r.size(), mr);
+    return Value::fromRow(r.as_ref(), mr);
 }
 
 // ── tf2zp / zp2tf ───────────────────────────────────────────────────
@@ -151,18 +182,18 @@ zp2tf(const Value &z, const Value &p, keel::f64 k, keel::Allocator *mr)
         keel::Array<keel::f64> bPad(aRaw.size(), scratch.allocator());
         for (keel::usize i = 0; i < aRaw.size(); ++i) bPad[i] = 0.0;
         for (keel::usize i = 0; i < bRaw.size(); ++i) bPad[off + i] = bRaw[i];
-        return keel::make_tuple(rowFromVec(bPad.data(), bPad.size(), mr),
-                               rowFromVec(aRaw.data(), aRaw.size(), mr));
+        return keel::make_tuple(Value::fromRow(bPad.as_ref(), mr),
+                               Value::fromRow(aRaw.as_ref(), mr));
     }
-    return keel::make_tuple(rowFromVec(bRaw.data(), bRaw.size(), mr),
-                           rowFromVec(aRaw.data(), aRaw.size(), mr));
+    return keel::make_tuple(Value::fromRow(bRaw.as_ref(), mr),
+                           Value::fromRow(aRaw.as_ref(), mr));
 }
 
 // ── poly / polyvalm / polydiv ────────────────────────────────────────
 
 Value poly(const Value &r, keel::Allocator *mr)
 {
-    if (r.isEmpty()) return rowFromVec(nullptr, 0, mr);
+    if (r.isEmpty()) return Value::matrix(1, 0, ValueType::DOUBLE, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     const keel::usize n = r.numel();
     auto cv = keel::Array<keel::c64>(n, scratch.allocator());
@@ -174,7 +205,7 @@ Value poly(const Value &r, keel::Allocator *mr)
         for (keel::usize i = 0; i < n; ++i) cv[i] = keel::c64(p[i], 0.0);
     }
     auto coeffs = stem::poly::from_roots(keel::ArrayRef<keel::c64>(cv.data(), n), scratch.allocator());
-    return rowFromVec(coeffs.data(), coeffs.size(), mr);
+    return Value::fromRow(coeffs.as_ref(), mr);
 }
 
 Value polyvalm(const Value &p, const Value &A, keel::Allocator *mr)
@@ -278,8 +309,8 @@ PolyDiv polydiv(const Value &b, const Value &a, keel::Allocator *mr)
                                scratch.allocator());
     if (!res.is_ok())
         throw Error("polydiv: divisor is zero", 0, 0, "polydiv", "", "numkit:polydiv:zeroDivisor");
-    return { rowFromVec(res->q.data(), res->q.size(), mr),
-             rowFromVec(res->r.data(), res->r.size(), mr) };
+    return { Value::fromRow(res->q.as_ref(), mr),
+             Value::fromRow(res->r.as_ref(), mr) };
 }
 
 // ── padecoef ─────────────────────────────────────────────────────────
@@ -294,8 +325,8 @@ PadeCoef padecoef(keel::f64 T, keel::i32 N, keel::Allocator *mr)
     auto res = stem::poly::pade_delay(T, keel::as<keel::i32>(N), scratch.allocator());
     if (!res.is_ok())
         throw Error("padecoef: invalid parameters", 0, 0, "padecoef", "", "numkit:padecoef:failed");
-    return { rowFromVec(res->num.data(), res->num.size(), mr),
-             rowFromVec(res->den.data(), res->den.size(), mr) };
+    return { Value::fromRow(res->num.as_ref(), mr),
+             Value::fromRow(res->den.as_ref(), mr) };
 }
 
 // ── residue / residuez — partial fraction expansion ──────────────────
@@ -387,7 +418,7 @@ Value polyfit(const Value &x, const Value &y, keel::i32 deg, keel::Allocator *mr
     if (!res.is_ok())
         throw Error("polyfit: polynomial fit failed",
                     0, 0, "polyfit", "", "numkit:polyfit:failed");
-    return rowFromVec(res->data(), res->size(), mr);
+    return Value::fromRow(res->as_ref(), mr);
 }
 
 Value polyval(const Value &p, const Value &x, keel::Allocator *mr)
@@ -397,6 +428,55 @@ Value polyval(const Value &p, const Value &x, keel::Allocator *mr)
                                     keel::ArrayRef<keel::f64>(x.doubleData(), x.numel()),
                                     keel::MutArrayRef<keel::f64>(r.doubleDataMut(), x.numel()));
     return r;
+}
+
+// ── Piecewise polynomials (mkpp / ppval) ─────────────────────────────
+
+Value mkpp(const Value &breaks, const Value &coefs, keel::Allocator *mr)
+{
+    if (breaks.numel() < 2)
+        throw Error("mkpp: breaks must have at least 2 entries",
+                     0, 0, "mkpp", "", "numkit:mkpp:breaks");
+    const keel::usize L = breaks.numel() - 1;  // pieces
+    if (coefs.dims().ndim() > 2)
+        throw Error("mkpp: only 2-D coefs (pieces × order) supported",
+                     0, 0, "mkpp", "", "numkit:mkpp:rank");
+    const keel::usize pieces = coefs.dims().rows();
+    const keel::usize order  = coefs.dims().cols();
+    if (pieces != L)
+        throw Error("mkpp: rows(coefs) must equal numel(breaks) - 1",
+                     0, 0, "mkpp", "", "numkit:mkpp:shape");
+
+    auto pp = Value::structure(mr);
+    pp.field("form")   = Value::fromString("pp", mr);
+    pp.field("breaks") = breaks;
+    pp.field("coefs")  = coefs;
+    pp.field("pieces") = Value::scalar(keel::as<keel::f64>(L), mr);
+    pp.field("order")  = Value::scalar(keel::as<keel::f64>(order), mr);
+    pp.field("dim")    = Value::scalar(1.0, mr);
+    return pp;
+}
+
+Value ppval(const Value &pp, const Value &x, keel::Allocator *mr)
+{
+    if (!pp.isStruct() || !pp.hasField("breaks") || !pp.hasField("coefs"))
+        throw Error("ppval: first argument must be a pp struct",
+                     0, 0, "ppval", "", "numkit:ppval:notPp");
+    const Value &breaks = pp.field("breaks");
+    const Value &coefs  = pp.field("coefs");
+    const keel::usize L      = breaks.numel() - 1;
+    const keel::usize order  = coefs.dims().cols();
+    const keel::f64 *bp    = breaks.doubleData();
+    const keel::f64 *cp    = coefs.doubleData();
+    const keel::usize cR     = coefs.dims().rows();   // pieces (column-major stride)
+
+    auto out = createLike(x, ValueType::DOUBLE, mr);
+    const keel::usize N = x.numel();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xq = x.viewDouble(scratch);
+    (void)stem::interp::ppval({bp, L + 1}, keel::MatRef<keel::f64>({cp, cR * order}, cR, order), xq,
+                      {out.doubleDataMut(), N});
+    return out;
 }
 
 } // namespace numkit::builtin

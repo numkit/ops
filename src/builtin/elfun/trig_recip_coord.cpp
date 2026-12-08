@@ -21,9 +21,6 @@ namespace numkit::builtin {
 
 namespace {
 
-constexpr keel::f64 kDeg2Rad = keel::kPi / 180.0;
-constexpr keel::f64 kRad2Deg = 180.0 / keel::kPi;
-
 inline bool inUnitDomain(keel::f64 v) noexcept
 {
     return keel::is_nan(v) || (v >= -1.0 && v <= 1.0);
@@ -159,7 +156,7 @@ Value secd(const Value &x, Value *hint, keel::Allocator *mr)
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::secd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::secd(in, out, n); },
         [](keel::f64 v) { return 1.0 / keel::cosd(v); },
-        [](const keel::c64 &c) { return keel::c64(1.0, 0.0) / keel::cos(c * kDeg2Rad); },
+        [](const keel::c64 &c) { return keel::c64(1.0, 0.0) / keel::cos(c * keel::deg_to_rad(1.0)); },
         mr);
 }
 
@@ -170,7 +167,7 @@ Value cscd(const Value &x, Value *hint, keel::Allocator *mr)
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::cscd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::cscd(in, out, n); },
         [](keel::f64 v) { return 1.0 / keel::sind(v); },
-        [](const keel::c64 &c) { return keel::c64(1.0, 0.0) / keel::sin(c * kDeg2Rad); },
+        [](const keel::c64 &c) { return keel::c64(1.0, 0.0) / keel::sin(c * keel::deg_to_rad(1.0)); },
         mr);
 }
 
@@ -181,7 +178,7 @@ Value cotd(const Value &x, Value *hint, keel::Allocator *mr)
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::cotd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::cotd(in, out, n); },
         [](keel::f64 v) { return keel::cosd(v) / keel::sind(v); },
-        [](const keel::c64 &c) { return keel::cos(c * kDeg2Rad) / keel::sin(c * kDeg2Rad); },
+        [](const keel::c64 &c) { return keel::cos(c * keel::deg_to_rad(1.0)) / keel::sin(c * keel::deg_to_rad(1.0)); },
         mr);
 }
 
@@ -264,14 +261,14 @@ Value asecd(const Value &x, Value *hint, keel::Allocator *mr)
     if (!x.isComplex() && x.isScalar() && x.type() != ValueType::SINGLE) {
         const keel::f64 v = x.toScalar();
         if (v > -1.0 && v < 1.0)
-            return Value::complexScalar(vmath_detail::acosRealToComplex(1.0 / v) * kRad2Deg, mr);
+            return Value::complexScalar(vmath_detail::acosRealToComplex(1.0 / v) * keel::rad_to_deg(1.0), mr);
     }
     return vmath_detail::dispatchTotalUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::asecd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::asecd(in, out, n); },
         [](keel::f64 v) { return keel::acosd(1.0 / v); },
-        [](const keel::c64 &c) { return keel::acos(keel::c64(1.0, 0.0) / c) * kRad2Deg; },
+        [](const keel::c64 &c) { return keel::acos(keel::c64(1.0, 0.0) / c) * keel::rad_to_deg(1.0); },
         mr);
 }
 
@@ -280,14 +277,14 @@ Value acscd(const Value &x, Value *hint, keel::Allocator *mr)
     if (!x.isComplex() && x.isScalar() && x.type() != ValueType::SINGLE) {
         const keel::f64 v = x.toScalar();
         if (v > -1.0 && v < 1.0 && v != 0.0)
-            return Value::complexScalar(vmath_detail::asinRealToComplex(1.0 / v) * kRad2Deg, mr);
+            return Value::complexScalar(vmath_detail::asinRealToComplex(1.0 / v) * keel::rad_to_deg(1.0), mr);
     }
     return vmath_detail::dispatchTotalUnary(
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::acscd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::acscd(in, out, n); },
         [](keel::f64 v) { return keel::asind(1.0 / v); },
-        [](const keel::c64 &c) { return keel::asin(keel::c64(1.0, 0.0) / c) * kRad2Deg; },
+        [](const keel::c64 &c) { return keel::asin(keel::c64(1.0, 0.0) / c) * keel::rad_to_deg(1.0); },
         mr);
 }
 
@@ -298,7 +295,7 @@ Value acotd(const Value &x, Value *hint, keel::Allocator *mr)
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::acotd(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::acotd(in, out, n); },
         [](keel::f64 v) { return keel::atand(1.0 / v); },
-        [](const keel::c64 &c) { return keel::atan(keel::c64(1.0, 0.0) / c) * kRad2Deg; },
+        [](const keel::c64 &c) { return keel::atan(keel::c64(1.0, 0.0) / c) * keel::rad_to_deg(1.0); },
         mr);
 }
 
@@ -310,8 +307,8 @@ Value deg2rad(const Value &x, Value *hint, keel::Allocator *mr)
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::deg_to_rad(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::deg_to_rad(in, out, n); },
-        [](keel::f64 v) { return v * kDeg2Rad; },
-        [](const keel::c64 &c) { return c * kDeg2Rad; },
+        [](keel::f64 v) { return keel::deg_to_rad(v); },
+        [](const keel::c64 &c) { return c * keel::deg_to_rad(1.0); },
         mr);
 }
 
@@ -321,8 +318,8 @@ Value rad2deg(const Value &x, Value *hint, keel::Allocator *mr)
         x, hint,
         [](const keel::f32 *in, keel::f32 *out, keel::usize n) { keel::vmath::rad_to_deg(in, out, n); },
         [](const keel::f64 *in, keel::f64 *out, keel::usize n) { keel::vmath::rad_to_deg(in, out, n); },
-        [](keel::f64 v) { return v * kRad2Deg; },
-        [](const keel::c64 &c) { return c * kRad2Deg; },
+        [](keel::f64 v) { return keel::rad_to_deg(v); },
+        [](const keel::c64 &c) { return c * keel::rad_to_deg(1.0); },
         mr);
 }
 

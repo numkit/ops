@@ -1,6 +1,292 @@
-#include "binary_ops_shared.hpp"
+#include <keel/algo.h>
+#include <keel/arena.h>
+#include <keel/array.h>
+#include <keel/complex.h>
+#include <keel/core.h>
+#include <keel/format.h>
+#include <keel/linalg.h>
+#include <keel/math.h>
+#include <keel/memory.h>
+#include <keel/string.h>
+#include <keel/vmath.h>
+#include <numkit/builtin/ops.hpp>
+#include <numkit/ops/coercions.hpp>
+#include <numkit/ops/compare.hpp>
+#include <numkit/ops/helpers.hpp>
+#include <numkit/value/error.hpp>
+#include <numkit/value/shape_ops.hpp>
+#include <numkit/value/value.hpp>
 
 namespace numkit::builtin {
+
+namespace {
+
+enum class Cmp { EQ, NE, LT, GT, LE, GE };
+
+inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
+{
+    switch (c) {
+    case Cmp::EQ: return x == y;
+    case Cmp::NE: return x != y;
+    case Cmp::LT: return x <  y;
+    case Cmp::GT: return x >  y;
+    case Cmp::LE: return x <= y;
+    case Cmp::GE: return x >= y;
+    }
+    return false;
+}
+
+[[noreturn]] inline void throwLogicalNanError()
+{
+    throw numkit::Error("NaN values cannot be converted to logicals.");
+}
+
+Value compareImpl(Cmp c, const Value &a, const Value &b, keel::Allocator *mr = nullptr)
+{
+    if (a.type() == ValueType::EMPTY || b.type() == ValueType::EMPTY) {
+        const Value &aa = (a.type() == ValueType::EMPTY) ? Value::Empty : a;
+        const Value &bb = (b.type() == ValueType::EMPTY) ? Value::Empty : b;
+        return compareImpl(c, aa, bb, mr);
+    }
+    if (a.isString() || b.isString()) {
+        auto toStr = [mr](const Value &v) -> keel::String {
+            if (v.isText())
+                return v.toString(mr);
+            throw Error("Comparison between string and non-string is not supported",
+                        0, 0, "compare", "", "numkit:compare:stringType");
+        };
+        keel::String sa = toStr(a), sb = toStr(b);
+        const keel::usize minLen = keel::min(sa.size(), sb.size());
+        keel::i32 cmpRes = (minLen > 0) ? keel::mem_cmp(sa.data(), sb.data(), minLen) : 0;
+        if (cmpRes == 0)
+            cmpRes = (sa.size() < sb.size()) ? -1 : (sa.size() > sb.size() ? 1 : 0);
+        switch (c) {
+        case Cmp::EQ: return Value::logicalScalar(cmpRes == 0, mr);
+        case Cmp::NE: return Value::logicalScalar(cmpRes != 0, mr);
+        case Cmp::LT: return Value::logicalScalar(cmpRes <  0, mr);
+        case Cmp::GT: return Value::logicalScalar(cmpRes >  0, mr);
+        case Cmp::LE: return Value::logicalScalar(cmpRes <= 0, mr);
+        case Cmp::GE: return Value::logicalScalar(cmpRes >= 0, mr);
+        }
+    }
+
+    if (a.isComplex() || b.isComplex()) {
+        // EQ/NE use full complex equality; the orderings (< > <= >=)
+        // compare REAL parts only — the imaginary part is ignored entirely.
+        auto cmpC = [c](keel::c64 x, keel::c64 y) -> bool {
+            switch (c) {
+            case Cmp::EQ: return x.real() == y.real() && x.imag() == y.imag();
+            case Cmp::NE: return !(x.real() == y.real() && x.imag() == y.imag());
+            case Cmp::LT: return x.real() <  y.real();
+            case Cmp::GT: return x.real() >  y.real();
+            case Cmp::LE: return x.real() <= y.real();
+            case Cmp::GE: return x.real() >= y.real();
+            }
+            return false;
+        };
+        if (a.isScalar() && b.isScalar())
+            return Value::logicalScalar(cmpC(a.toComplex(), b.toComplex()), mr);
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        if (a.isScalar()) {
+            const keel::c64 ca = a.toComplex();
+            const auto bv = b.viewComplex(scratch);
+            auto r = ops::createLikeUninit(b, ValueType::LOGICAL, mr);
+            keel::u8 *dst = r.logicalDataMut();
+            for (keel::usize i = 0; i < b.numel(); ++i)
+                dst[i] = cmpC(ca, bv[i]) ? 1u : 0u;
+            return r;
+        }
+        if (b.isScalar()) {
+            const keel::c64 cb = b.toComplex();
+            const auto av = a.viewComplex(scratch);
+            auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
+            keel::u8 *dst = r.logicalDataMut();
+            for (keel::usize i = 0; i < a.numel(); ++i)
+                dst[i] = cmpC(av[i], cb) ? 1u : 0u;
+            return r;
+        }
+        if (a.dims() != b.dims())
+            throw Error(keel::format("Matrix dimensions must agree for comparison. a=[{}x{}], b=[{}x{}]",
+                                     a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
+                        0, 0, "compareImpl", "", "numkit:compare:dimMismatch");
+        const auto av = a.viewComplex(scratch);
+        const auto bv = b.viewComplex(scratch);
+        auto r = ops::createLikeUninit(a, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0; i < a.numel(); ++i)
+            dst[i] = cmpC(av[i], bv[i]) ? 1u : 0u;
+        return r;
+    }
+
+    {
+        Value r;
+        switch (c) {
+        case Cmp::EQ: r = ops::eqFast(a, b, mr); break;
+        case Cmp::NE: r = ops::neFast(a, b, mr); break;
+        case Cmp::LT: r = ops::ltFast(a, b, mr); break;
+        case Cmp::GT: r = ops::gtFast(a, b, mr); break;
+        case Cmp::LE: r = ops::leFast(a, b, mr); break;
+        case Cmp::GE: r = ops::geFast(a, b, mr); break;
+        }
+        if (!r.isUnset()) return r;
+    }
+
+    if (a.isScalar() && b.isScalar())
+        return Value::logicalScalar(applyCmp(c, a.toScalar(), b.toScalar()), mr);
+
+    if (a.isScalar() && b.isEmpty())
+        return ops::createLike(b, ValueType::LOGICAL, mr);
+    if (b.isScalar() && a.isEmpty())
+        return ops::createLike(a, ValueType::LOGICAL, mr);
+
+    Dims outD;
+    if (!broadcastDimsND(a.dims(), b.dims(), outD)) {
+        if (a.dims().ndim() >= 4 || b.dims().ndim() >= 4)
+            throw Error("ND dimensions must broadcast for comparison: each axis must match or be 1",
+                        0, 0, "compare", "", "numkit:dimagree");
+        if (a.dims().is3D() || b.dims().is3D())
+            throw Error("3D dimensions must broadcast for comparison: each axis must match or be 1",
+                        0, 0, "compare", "", "numkit:dimagree");
+        throw Error(keel::format("Matrix dimensions must agree for comparison. a=[{}x{}], b=[{}x{}]",
+                                 a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
+                    0, 0, "compareString", "", "numkit:compare:dimMismatch");
+    }
+    if (outD.numel() == 0u)
+        return ops::createForDims(outD, ValueType::LOGICAL, mr);
+
+    auto r = ops::createForDimsUninit(outD, ValueType::LOGICAL, mr);
+    keel::u8 *dst = r.logicalDataMut();
+    if (a.type() == ValueType::DOUBLE && b.type() == ValueType::DOUBLE) {
+        runCoalescedBroadcast(a.doubleData(), a.dims(),
+                              b.doubleData(), b.dims(),
+                              dst, outD,
+                              [c](keel::f64 x, keel::f64 y) -> keel::u8 {
+                                  return applyCmp(c, x, y) ? 1u : 0u;
+                              });
+        return r;
+    }
+    if (a.type() == ValueType::SINGLE && b.type() == ValueType::SINGLE) {
+        runCoalescedBroadcast(a.singleData(), a.dims(),
+                              b.singleData(), b.dims(),
+                              dst, outD,
+                              [c](keel::f32 x, keel::f32 y) -> keel::u8 {
+                                  return applyCmp(c, keel::as<keel::f64>(x), keel::as<keel::f64>(y)) ? 1u : 0u;
+                              });
+        return r;
+    }
+
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const auto av = a.viewDouble(scratch);
+    const auto bv = b.viewDouble(scratch);
+    runCoalescedBroadcast(av.data(), a.dims(),
+                          bv.data(), b.dims(),
+                          dst, outD,
+                          [c](keel::f64 x, keel::f64 y) -> keel::u8 {
+                              return applyCmp(c, x, y) ? 1u : 0u;
+                          });
+    return r;
+}
+
+keel::ArrayRef<keel::u8> viewLogicalChecked(const Value &v, keel::ArenaTemp &scratch)
+{
+    const keel::usize n = v.numel();
+    if (v.isLogical())
+        return keel::ArrayRef<keel::u8>(v.logicalData(), n);
+    if (v.type() == ValueType::DOUBLE) {
+        const keel::f64 *d = v.doubleData();
+        for (keel::usize i = 0; i < n; ++i)
+            if (keel::is_nan(d[i])) throwLogicalNanError();
+        return v.viewLogicalBytes(scratch);
+    }
+    if (v.type() == ValueType::SINGLE) {
+        const keel::f32 *d = v.singleData();
+        for (keel::usize i = 0; i < n; ++i)
+            if (keel::is_nan(d[i])) throwLogicalNanError();
+        return v.viewLogicalBytes(scratch);
+    }
+    if (v.isComplex()) {
+        const keel::c64 *d = v.complexData();
+        auto out = scratch.alloc_slice<keel::u8>(n);
+        for (keel::usize i = 0; i < n; ++i) {
+            if (keel::is_nan(d[i].real()) || keel::is_nan(d[i].imag()))
+                throwLogicalNanError();
+            out[i] = (d[i].real() != 0.0 || d[i].imag() != 0.0) ? 1u : 0u;
+        }
+        return out.as_ref();
+    }
+    return v.viewLogicalBytes(scratch);
+}
+
+bool scalarTruth(const Value &v)
+{
+    if (v.isComplex()) {
+        const keel::c64 c = v.toComplex();
+        if (keel::is_nan(c.real()) || keel::is_nan(c.imag()))
+            throwLogicalNanError();
+        return c.real() != 0.0 || c.imag() != 0.0;
+    }
+    if (v.isLogical())
+        return v.logicalData()[0] != 0u;
+    const keel::f64 x = v.toScalar();
+    if (keel::is_nan(x))
+        throwLogicalNanError();
+    return x != 0.0;
+}
+
+template <typename Op>
+Value logicalBinary(const char *opName, Op op,
+                    keel::Allocator *mr, const Value &a, const Value &b)
+{
+    if (a.isScalar() && b.isScalar())
+        return Value::logicalScalar(op(scalarTruth(a), scalarTruth(b)), mr);
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    if (a.isScalar()) {
+        const bool av = scalarTruth(a);
+        const auto bb = viewLogicalChecked(b, scratch);
+        auto r = createLike(b, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0; i < bb.size(); ++i)
+            dst[i] = op(av, bb[i] != 0u) ? 1u : 0u;
+        return r;
+    }
+    if (b.isScalar()) {
+        const bool bv = scalarTruth(b);
+        const auto aa = viewLogicalChecked(a, scratch);
+        auto r = createLike(a, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0; i < aa.size(); ++i)
+            dst[i] = op(aa[i] != 0u, bv) ? 1u : 0u;
+        return r;
+    }
+    if (a.dims() == b.dims()) {
+        const auto aa = viewLogicalChecked(a, scratch);
+        const auto bb = viewLogicalChecked(b, scratch);
+        auto r = createLike(a, ValueType::LOGICAL, mr);
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0; i < aa.size(); ++i)
+            dst[i] = op(aa[i] != 0u, bb[i] != 0u) ? 1u : 0u;
+        return r;
+    }
+    Dims outD;
+    if (!broadcastDimsND(a.dims(), b.dims(), outD))
+        throw Error(keel::format("Matrix dimensions must agree for {}. a=[{}x{}], b=[{}x{}]",
+                                 opName, a.dims().rows(), a.dims().cols(), b.dims().rows(), b.dims().cols()),
+                    0, 0, opName, "", "numkit:binary_ops:dimMismatch");
+    auto r = ops::createForDims(outD, ValueType::LOGICAL, mr);
+    if (outD.numel() == 0u)
+        return r;
+    const auto aa = viewLogicalChecked(a, scratch);
+    const auto bb = viewLogicalChecked(b, scratch);
+    runCoalescedBroadcast(aa.data(), a.dims(),
+                          bb.data(), b.dims(),
+                          r.logicalDataMut(), outD,
+                          [&op](keel::u8 x, keel::u8 y) -> keel::u8 {
+                              return op(x != 0u, y != 0u) ? 1u : 0u;
+                          });
+    return r;
+}
+
+} // namespace
 
 static bool powNeedsComplex(const Value &a, const Value &b)
 {
@@ -38,9 +324,11 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return power(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return power(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                     b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return power(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return power(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                     b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isScalar() && b.isScalar()) {
         if (a.isComplex() || b.isComplex()) {
             auto [ca, cb] = promoteToComplex(a, b, p);
@@ -220,9 +508,11 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
-        return elementPower(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
+        return elementPower(a.isLogical() ? ops::toDoubleArray(a, p) : a,
+                            b.isLogical() ? ops::toDoubleArray(b, p) : b, p);
     if (a.type() == ValueType::CHAR || b.type() == ValueType::CHAR)
-        return elementPower(coerceCharToDouble(a, p), coerceCharToDouble(b, p), p);
+        return elementPower(a.isChar() ? ops::toDoubleArray(a, p) : a,
+                            b.isChar() ? ops::toDoubleArray(b, p) : b, p);
     if (a.isComplex() || b.isComplex()) {
         if (!(a.isScalar() && b.isScalar())) {
             const bool outSingle = a.isSingleComplex() || a.type() == ValueType::SINGLE ||

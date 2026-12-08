@@ -20,6 +20,7 @@
 
 #include <numkit/value/error.hpp>
 
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/callback_eval.hpp>
 
@@ -102,18 +103,11 @@ void del2Line(const keel::f64 *src, keel::f64 *dst, keel::usize n, keel::usize s
     (void)stem::quad::del2_strided(makeStridedVec(src, n, s), h, makeMutStridedVec(dst, n, s));
 }
 
-Value toDoubleCopy(const Value &x, keel::Allocator *mr)
-{
-    auto r = createLikeUninit(x, ValueType::DOUBLE, mr);
-    x.copyAsDouble(r.doubleDataMut());
-    return r;
-}
-
 } // namespace
 
 namespace detail {
 // Real / imaginary parts of a COMPLEX value as same-shape DOUBLE arrays, and
-// the inverse combine. (toDoubleCopy is for real values; complex uses direct real/imag extraction.)
+// the inverse combine.
 Value realPartCopy(const Value &f, keel::Allocator *mr)
 {
     auto r = createLike(f, ValueType::DOUBLE, mr);
@@ -155,7 +149,7 @@ Value gradient(const Value &f, keel::f64 h, keel::Allocator *mr)
         return combineComplexParts(gr, gi, mr);
     }
 
-    auto src = toDoubleCopy(f, mr);
+    auto src = ops::toDoubleArray(f, mr);
     auto out = createLike(f, ValueType::DOUBLE, mr);
     const auto &d = f.dims();
 
@@ -187,7 +181,7 @@ Value del2(const Value &u, keel::f64 h, keel::Allocator *mr)
         throw Error("del2: only 1D vector and 2D matrix inputs are supported",
                      0, 0, "del2", "", "numkit:del2:rank");
 
-    auto src = toDoubleCopy(u, mr);
+    auto src = ops::toDoubleArray(u, mr);
     auto out = createLike(u, ValueType::DOUBLE, mr);
     const keel::f64 *sd = src.doubleData();
     keel::f64 *od = out.doubleDataMut();
@@ -234,7 +228,7 @@ gradient2(const Value &f, keel::f64 hx, keel::f64 hy, keel::Allocator *mr)
         throw Error("gradient: 2-output form requires a 2D matrix input",
                      0, 0, "gradient", "", "numkit:gradient:rank");
 
-    auto src = toDoubleCopy(f, mr);
+    auto src = ops::toDoubleArray(f, mr);
     auto fx = createLike(f, ValueType::DOUBLE, mr);
     auto fy = createLike(f, ValueType::DOUBLE, mr);
 
@@ -271,7 +265,7 @@ keel::Array<Value> gradientND(const Value &f, const keel::f64 *hs, keel::usize n
 
     const Dims &shape = f.dims();
     const keel::i32 R = shape.ndim();
-    auto src = toDoubleCopy(f, mr);
+    auto src = ops::toDoubleArray(f, mr);
     keel::Array<Value> outs(mr);
     outs.reserve(nout);
     for (keel::usize o = 0; o < nout; ++o) {
@@ -415,7 +409,7 @@ Value cumtrapzDim(const Value &y, keel::i32 dim, keel::Allocator *mr)
         if (dim == 2) return cumtrapzMatrixRowsC(yc, nullptr, rows, cols, mr);
         return cumtrapzMatrixColsC(yc, nullptr, rows, cols, mr);
     }
-    auto ys = toDoubleCopy(y, mr);
+    auto ys = ops::toDoubleArray(y, mr);
     if (dim == 2)
         return cumtrapzMatrixRows(ys.doubleData(), nullptr, rows, cols, mr);
     return cumtrapzMatrixCols(ys.doubleData(), nullptr, rows, cols, mr);
@@ -429,7 +423,7 @@ Value cumtrapz(const Value &y, keel::Allocator *mr)
             return cumtrapzVectorC(yc, nullptr, y.numel(), y.dims(), /*unitSpacing=*/true, mr);
         return cumtrapzMatrixColsC(yc, nullptr, y.dims().rows(), y.dims().cols(), mr);
     }
-    auto ys = toDoubleCopy(y, mr);
+    auto ys = ops::toDoubleArray(y, mr);
     if (y.dims().isVector() || y.isScalar()) {
         return cumtrapzVector(ys.doubleData(), nullptr, y.numel(), y.dims(), /*unitSpacing=*/true, mr);
     }
@@ -444,7 +438,7 @@ Value cumtrapz(const Value &x, const Value &y, keel::Allocator *mr)
                      0, 0, "cumtrapz", "", "numkit:cumtrapz:complexX");
     const bool yIsC = (y.type() == ValueType::COMPLEX);
     Value ys;
-    if (!yIsC) ys = toDoubleCopy(y, mr);
+    if (!yIsC) ys = ops::toDoubleArray(y, mr);
     const keel::f64 *yd = yIsC ? nullptr : ys.doubleData();
     const keel::c64 *yc = yIsC ? y.complexData() : nullptr;
 
@@ -455,7 +449,7 @@ Value cumtrapz(const Value &x, const Value &y, keel::Allocator *mr)
         if (x.numel() != y.numel())
             throw Error("cumtrapz: x and y must have the same length",
                          0, 0, "cumtrapz", "", "numkit:cumtrapz:lengthMismatch");
-        auto xs = toDoubleCopy(x, mr);
+        auto xs = ops::toDoubleArray(x, mr);
         return yIsC ? cumtrapzVectorC(yc, xs.doubleData(), y.numel(), y.dims(), /*unitSpacing=*/false, mr)
                     : cumtrapzVector(yd, xs.doubleData(), y.numel(), y.dims(), /*unitSpacing=*/false, mr);
     }
@@ -464,7 +458,7 @@ Value cumtrapz(const Value &x, const Value &y, keel::Allocator *mr)
     // matrix of the same shape as y (per-column spacing).
     const keel::usize rows = y.dims().rows();
     const keel::usize cols = y.dims().cols();
-    auto xs = toDoubleCopy(x, mr);
+    auto xs = ops::toDoubleArray(x, mr);
     if (x.dims().isVector() && x.numel() == rows) {
         // Broadcast x to every column.
         auto xMat = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
@@ -516,7 +510,7 @@ Value integral(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 absTol,
         return detail::evalScalarOrComplex(fn, x, sawComplex, mr);
     };
     const auto res = stem::quad::integral_c64(eval_fn, a, b, absTol, kMaxDepth);
-    const keel::c64 val = res.value_or(keel::c64(keel::Limits<keel::f64>::quiet_nan(), 0.0));
+    const keel::c64 val = res.value_or(keel::c64(keel::kNaN, 0.0));
     if (sawComplex && val.imag() != 0.0)
         return Value::complexScalar(val.real(), val.imag(), mr);
     return Value::scalar(val.real(), mr);
@@ -582,7 +576,7 @@ Value integral2(FnHandle fn, keel::f64 a, keel::f64 b, keel::f64 c, keel::f64 d,
     };
 
     const auto res = stem::quad::integral2_batch_c64(batch_fn, scalar_fn, a, b, c, d, absTol, kMaxDepth);
-    const keel::c64 val = res.value_or(keel::c64(keel::Limits<keel::f64>::quiet_nan(), 0.0));
+    const keel::c64 val = res.value_or(keel::c64(keel::kNaN, 0.0));
     if (sawComplex && val.imag() != 0.0)
         return Value::complexScalar(val.real(), val.imag(), mr);
     return Value::scalar(val.real(), mr);

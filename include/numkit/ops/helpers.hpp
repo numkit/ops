@@ -99,104 +99,58 @@ using ops::createForDimsUninit;
 using ops::createLike;
 using ops::createLikeUninit;
 
-// abs() for an integer-typed Value: reference engine keeps the integer class and
-// SATURATES, so abs(intmin) -> intmax (abs(int8(-128))=127 int8); unsigned
-// types are returned unchanged. Reading via elemAsDouble + clamp to the
-// type range handles every signed/unsigned width uniformly (|intmin| would
-// overflow the type, the clamp catches it). Caller guards isIntegerType().
-inline Value absIntegerSaturate(const Value &x, keel::Allocator *mr = nullptr)
+// abs() for an integer-typed Value: reference engine preserves the integer class
+// and saturates (abs(intmin) -> intmax); unsigned integers are identity.
+template <typename T>
+inline Value absSignedIntSaturate(const Value &x, keel::Allocator *mr)
 {
-    Value r = createLike(x, x.type(), mr);
+    Value r = createLikeUninit(x, x.type(), mr);
+    const T *src = x.data<T>();
+    T *dst = r.dataMut<T>();
     const keel::usize n = x.numel();
-    auto fill = [&](auto *dst) {
-        using T = keel::RemovePointer<keel::Decay<decltype(dst)>>;
-        const keel::f64 lo = keel::as<keel::f64>(keel::Limits<T>::kMin);
-        const keel::f64 hi = keel::as<keel::f64>(keel::Limits<T>::kMax);
-        for (keel::usize i = 0; i < n; ++i) {
-            keel::f64 v = keel::abs(x.elemAsDouble(i));
-            if (v < lo) v = lo;
-            else if (v > hi) v = hi;
-            dst[i] = static_cast<T>(v);
-        }
-    };
-    switch (x.type()) {
-    case ValueType::INT8:   fill(r.int8DataMut());   break;
-    case ValueType::INT16:  fill(r.int16DataMut());  break;
-    case ValueType::INT32:  fill(r.int32DataMut());  break;
-    case ValueType::INT64:  fill(r.int64DataMut());  break;
-    case ValueType::UINT8:  fill(r.uint8DataMut());  break;
-    case ValueType::UINT16: fill(r.uint16DataMut()); break;
-    case ValueType::UINT32: fill(r.uint32DataMut()); break;
-    case ValueType::UINT64: fill(r.uint64DataMut()); break;
-    default: break;
+    for (keel::usize i = 0u; i < n; ++i) {
+        const T v = src[i];
+        dst[i] = (v == keel::Limits<T>::kMin) ? keel::Limits<T>::kMax
+               : (v < T{0} ? static_cast<T>(-v) : v);
     }
     return r;
 }
 
-// Cast a numeric Value to an integer class by per-element static_cast with
-// saturation. Used to restore the integer class after computing through the
-// double path (e.g. sort of an integer array; mod/rem of integers). Values
-// that are already exact in-range integers round-trip exactly. Reads via
-// elemAsDouble so a scalar-stored result is handled too. `vt` must be an
-// integer ValueType.
+inline Value absIntegerSaturate(const Value &x, keel::Allocator *mr = nullptr)
+{
+    switch (x.type()) {
+    case ValueType::INT8:   return absSignedIntSaturate<keel::i8>(x, mr);
+    case ValueType::INT16:  return absSignedIntSaturate<keel::i16>(x, mr);
+    case ValueType::INT32:  return absSignedIntSaturate<keel::i32>(x, mr);
+    case ValueType::INT64:  return absSignedIntSaturate<keel::i64>(x, mr);
+    case ValueType::UINT8:
+    case ValueType::UINT16:
+    case ValueType::UINT32:
+    case ValueType::UINT64: return x;
+    default:                return x;
+    }
+}
+
+// Cast a numeric Value to an integer class with rounding and saturation.
 inline Value doubleToIntegerExact(const Value &d, ValueType vt,
                                   keel::Allocator *mr = nullptr)
 {
-    Value r = createForDims(d.dims(), vt, mr);
-    const keel::usize n = d.numel();
-    auto fill = [&](auto *dst) {
-        using T = keel::RemovePointer<keel::Decay<decltype(dst)>>;
-        const keel::f64 lo = keel::as<keel::f64>(keel::Limits<T>::kMin);
-        const keel::f64 hi = keel::as<keel::f64>(keel::Limits<T>::kMax);
-        for (keel::usize i = 0; i < n; ++i) {
-            keel::f64 v = d.elemAsDouble(i);
-            if (v < lo) v = lo;
-            else if (v > hi) v = hi;
-            dst[i] = static_cast<T>(v);
-        }
-    };
-    switch (vt) {
-    case ValueType::INT8:   fill(r.int8DataMut());   break;
-    case ValueType::INT16:  fill(r.int16DataMut());  break;
-    case ValueType::INT32:  fill(r.int32DataMut());  break;
-    case ValueType::INT64:  fill(r.int64DataMut());  break;
-    case ValueType::UINT8:  fill(r.uint8DataMut());  break;
-    case ValueType::UINT16: fill(r.uint16DataMut()); break;
-    case ValueType::UINT32: fill(r.uint32DataMut()); break;
-    case ValueType::UINT64: fill(r.uint64DataMut()); break;
-    default: break;
-    }
-    return r;
+    return Value::convertSaturateRound(d, vt, mr);
 }
 
-// Convert any numeric Value to a DOUBLE Value (element-wise via elemAsDouble,
-// so integer arrays — which lack a doubleData() buffer — are handled). A
-// DOUBLE input is returned as-is (shares storage). Used to route integer
-// operands through double-only elementwise helpers, then cast the result back.
+// Convert any numeric Value to a DOUBLE Value (zero-copy pass-through if already DOUBLE).
 inline Value toDoubleValue(const Value &x, keel::Allocator *mr = nullptr)
 {
     return ops::toDoubleArray(x, mr);
 }
 
-// Exact same-class copy of an integer-typed Value (raw typed copy, so int64
-// values above 2^53 are preserved). Used for operations that are the
-// IDENTITY on integers but keep the class (floor/ceil/round/fix in reference engine).
-// Caller guards isIntegerType().
+// Exact same-class copy preserving full 64-bit integer precision.
 inline Value copyIntegerSameClass(const Value &x, keel::Allocator *mr = nullptr)
 {
-    Value r = createLike(x, x.type(), mr);
-    const keel::usize n = x.numel();
-    switch (x.type()) {
-    case ValueType::INT8:   keel::copy(x.int8Data(),   x.int8Data()   + n, r.int8DataMut());   break;
-    case ValueType::INT16:  keel::copy(x.int16Data(),  x.int16Data()  + n, r.int16DataMut());  break;
-    case ValueType::INT32:  keel::copy(x.int32Data(),  x.int32Data()  + n, r.int32DataMut());  break;
-    case ValueType::INT64:  keel::copy(x.int64Data(),  x.int64Data()  + n, r.int64DataMut());  break;
-    case ValueType::UINT8:  keel::copy(x.uint8Data(),  x.uint8Data()  + n, r.uint8DataMut());  break;
-    case ValueType::UINT16: keel::copy(x.uint16Data(), x.uint16Data() + n, r.uint16DataMut()); break;
-    case ValueType::UINT32: keel::copy(x.uint32Data(), x.uint32Data() + n, r.uint32DataMut()); break;
-    case ValueType::UINT64: keel::copy(x.uint64Data(), x.uint64Data() + n, r.uint64DataMut()); break;
-    default: break;
-    }
+    if (x.isEmpty())
+        return createLike(x, x.type(), mr);
+    Value r = createLikeUninit(x, x.type(), mr);
+    keel::mem_copy(r.rawDataMut(), x.rawData(), x.rawBytes());
     return r;
 }
 
@@ -495,19 +449,20 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
     if (a.isEmpty() || b.isEmpty())
         return finalize(emptyResultForBinary(a, b, ValueType::COMPLEX, mr), false);
 
-    auto readCxElem = [](const Value &v, keel::usize idx) -> keel::c64 {
-        return v.elemAsComplex(idx);
-    };
-
     if (a.isScalar() && b.isScalar()) {
-        const keel::c64 res = op(readCxElem(a, 0u), readCxElem(b, 0u));
+        const keel::c64 res = op(a.toComplex(), b.toComplex());
         return finalize(Value::complexScalar(res, mr), res.imag() != 0.0);
     }
 
     constexpr keel::usize kCxParThresh = numkit::detail::kCheapElementwiseThreshold / 2u;
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::c64> av = a.viewComplex(scratch);
+    const keel::ArrayRef<keel::c64> bv = b.viewComplex(scratch);
 
     if (!a.isScalar() && !b.isScalar() && a.dims() == b.dims()) {
         auto r = createLikeUninit(a, ValueType::COMPLEX, mr);
+        const keel::c64 *pa = av.data();
+        const keel::c64 *pb = bv.data();
         keel::c64 *dst = r.complexDataMut();
         const keel::usize n = a.numel();
         keel::Atomic<keel::u8> anyImag(0u);
@@ -515,7 +470,7 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
             [&](keel::usize s, keel::usize e) {
                 bool localImag = false;
                 for (keel::usize i = s; i < e; ++i) {
-                    const keel::c64 v = op(readCxElem(a, i), readCxElem(b, i));
+                    const keel::c64 v = op(pa[i], pb[i]);
                     if (v.imag() != 0.0) localImag = true;
                     dst[i] = v;
                 }
@@ -529,6 +484,8 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
     Dims outD;
     validateBroadcastDimsOrThrow(a, b, outD, "line 454");
     auto r = createForDimsUninit(outD, ValueType::COMPLEX, mr);
+    const keel::c64 *pa = av.data();
+    const keel::c64 *pb = bv.data();
     keel::c64 *dst = r.complexDataMut();
     const CoalescedBroadcastND cb = coalesceBroadcastND(a.dims(), b.dims(), outD);
     const keel::usize D0   = cb.dim[0];
@@ -541,8 +498,8 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
             [&](keel::usize s, keel::usize e) {
                 bool localImag = false;
                 for (keel::usize i = s; i < e; ++i) {
-                    const keel::c64 va = readCxElem(a, stA0 == 0u ? 0u : i);
-                    const keel::c64 vb = readCxElem(b, stB0 == 0u ? 0u : i);
+                    const keel::c64 va = pa[stA0 == 0u ? 0u : i];
+                    const keel::c64 vb = pb[stB0 == 0u ? 0u : i];
                     const keel::c64 v  = op(va, vb);
                     if (v.imag() != 0.0) localImag = true;
                     dst[i] = v;
@@ -576,8 +533,8 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
             for (keel::usize s = s0; s < s1; ++s) {
                 keel::c64 *dCol = dst + s * D0;
                 for (keel::usize i = 0u; i < D0; ++i) {
-                    const keel::c64 va = readCxElem(a, aBase + (stA0 == 0u ? 0u : i));
-                    const keel::c64 vb = readCxElem(b, bBase + (stB0 == 0u ? 0u : i));
+                    const keel::c64 va = pa[aBase + (stA0 == 0u ? 0u : i)];
+                    const keel::c64 vb = pb[bBase + (stB0 == 0u ? 0u : i)];
                     const keel::c64 v  = op(va, vb);
                     if (v.imag() != 0.0) localImag = true;
                     dCol[i] = v;
@@ -639,20 +596,15 @@ Value unaryDouble(const Value &a, Op op, keel::Allocator *mr = nullptr)
         return createLike(a, ValueType::DOUBLE, mr);
     auto r = createLikeUninit(a, ValueType::DOUBLE, mr);
     const keel::usize n = a.numel();
-    if (a.type() == ValueType::DOUBLE) {
-        const keel::f64 *src = a.doubleData();
-        keel::f64 *dst = r.doubleDataMut();
-        numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
-            [&](keel::usize s, keel::usize e) {
-                for (keel::usize i = s; i < e; ++i)
-                    dst[i] = op(src[i]);
-            },
-            numkit::detail::kElementwiseMaxWorkers);
-    } else {
-        keel::f64 *dst = r.doubleDataMut();
-        for (keel::usize i = 0; i < n; ++i)
-            dst[i] = op(a.elemAsDouble(i));
-    }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::f64 *src = a.viewDouble(scratch).data();
+    keel::f64 *dst = r.doubleDataMut();
+    numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
+        [&](keel::usize s, keel::usize e) {
+            for (keel::usize i = s; i < e; ++i)
+                dst[i] = op(src[i]);
+        },
+        numkit::detail::kElementwiseMaxWorkers);
     return r;
 }
 
@@ -726,10 +678,11 @@ inline DimsArg parseDimsArgs(keel::ArrayRef<Value> args, keel::StringRef fn)
     // legal size vector (int8/single/logical); complex is not.
     if (args.size() == 1 && !args[0].isScalar() && args[0].numel() >= 2) {
         argcheck::arrayDimReal(args[0], fn);
-        keel::usize n = args[0].numel();
-        keel::usize r = argcheck::arrayDim(args[0].elemAsDouble(0), fn);
-        keel::usize c = argcheck::arrayDim(args[0].elemAsDouble(1), fn);
-        keel::usize p = (n >= 3) ? argcheck::arrayDim(args[0].elemAsDouble(2), fn) : 0;
+        keel::ArenaTemp scratch = keel::get_scratch();
+        const keel::ArrayRef<keel::f64> dv = args[0].viewDouble(scratch);
+        keel::usize r = argcheck::arrayDim(dv[0], fn);
+        keel::usize c = argcheck::arrayDim(dv[1], fn);
+        keel::usize p = (dv.size() >= 3) ? argcheck::arrayDim(dv[2], fn) : 0;
         return {r, c, p};
     }
 
@@ -775,10 +728,12 @@ inline keel::Array<keel::usize> parseDimsArgsND(keel::ArrayRef<Value> args,
     // Vector form: f([m n p ...]) — any numeric class, never complex.
     if (args.size() == 1 && !args[0].isScalar() && args[0].numel() >= 2) {
         argcheck::arrayDimReal(args[0], fn);
-        const keel::usize n = args[0].numel();
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        const keel::ArrayRef<keel::f64> dv = args[0].viewDouble(scratch);
+        const keel::usize n = dv.size();
         out.reserve(n);
         for (keel::usize i = 0; i < n; ++i)
-            out.push_back(argcheck::arrayDim(args[0].elemAsDouble(i), fn));
+            out.push_back(argcheck::arrayDim(dv[i], fn));
         return out;
     }
     // Single scalar: f(n) → n×n
@@ -979,32 +934,29 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
     if (a.isEmpty() || b.isEmpty())
         return emptyResultForBinary(a, b, targetType, mr);
 
-    auto readLinearTyped = [](const Value &v, ValueType tgt, keel::usize i) -> T {
-        if (v.type() == tgt) return static_cast<const T *>(v.rawData())[i];
-        keel::f64 d = v.elemAsDouble(i);
+    auto readScalarTyped = [](const Value &v, ValueType tgt) -> T {
+        if (v.type() == tgt) return v.data<T>()[0];
         if constexpr (keel::IsIntegral<T>)
-            return static_cast<T>(keel::clamp(keel::round(d),
-                keel::as<keel::f64>(keel::Limits<T>::kMin),
-                keel::as<keel::f64>(keel::Limits<T>::kMax)));
+            return keel::round_sat<T>(v.toScalar());
         else
-            return static_cast<T>(d);
+            return static_cast<T>(v.toScalar());
     };
 
     if (a.isScalar() && b.isScalar()) {
-        const T res = op(readLinearTyped(a, targetType, 0u),
-                         readLinearTyped(b, targetType, 0u));
+        const T res = op(readScalarTyped(a, targetType),
+                         readScalarTyped(b, targetType));
         if (targetType == ValueType::DOUBLE)
             return Value::scalar(keel::as<keel::f64>(res), mr);
         auto r = Value::matrixUninit(1u, 1u, targetType, mr);
-        static_cast<T *>(r.rawDataMut())[0] = res;
+        r.dataMut<T>()[0] = res;
         return r;
     }
 
     if (a.isScalar() && b.type() == targetType) {
         auto r = createLikeUninit(b, targetType, mr);
-        const T sa = readLinearTyped(a, targetType, 0u);
-        const T *pb = static_cast<const T *>(b.rawData());
-        T *dst = static_cast<T *>(r.rawDataMut());
+        const T sa = readScalarTyped(a, targetType);
+        const T *pb = b.data<T>();
+        T *dst = r.dataMut<T>();
         const keel::usize n = b.numel();
         numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
             [=](keel::usize s, keel::usize e) {
@@ -1017,9 +969,9 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
 
     if (b.isScalar() && a.type() == targetType) {
         auto r = createLikeUninit(a, targetType, mr);
-        const T sb = readLinearTyped(b, targetType, 0u);
-        const T *pa = static_cast<const T *>(a.rawData());
-        T *dst = static_cast<T *>(r.rawDataMut());
+        const T sb = readScalarTyped(b, targetType);
+        const T *pa = a.data<T>();
+        T *dst = r.dataMut<T>();
         const keel::usize n = a.numel();
         numkit::detail::parallel_for(n, numkit::detail::kCheapElementwiseThreshold,
             [=](keel::usize s, keel::usize e) {
@@ -1033,41 +985,26 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
     Dims outD;
     validateBroadcastDimsOrThrow(a, b, outD, "line 913");
 
-    if (a.type() == targetType && b.type() == targetType) {
-        auto r = createForDimsUninit(outD, targetType, mr);
-        runCoalescedBroadcast(static_cast<const T *>(a.rawData()), a.dims(),
-                              static_cast<const T *>(b.rawData()), b.dims(),
-                              static_cast<T *>(r.rawDataMut()), outD, op);
-        return r;
-    }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    auto getTypedPtr = [&](const Value &v, Value &hold) -> const T * {
+        if (v.type() == targetType) return v.data<T>();
+        if constexpr (keel::IsSame<T, keel::f64>) {
+            (void)hold;
+            return v.viewDouble(scratch).data();
+        } else if constexpr (keel::IsSame<T, keel::f32>) {
+            (void)hold;
+            return v.viewSingle(scratch).data();
+        } else {
+            hold = Value::convertSaturateRound(v, targetType, scratch.allocator());
+            return hold.data<T>();
+        }
+    };
+    Value holdA, holdB;
+    const T *pa = getTypedPtr(a, holdA);
+    const T *pb = getTypedPtr(b, holdB);
 
-    if (a.isScalar()) {
-        auto r = createLikeUninit(b, targetType, mr);
-        T *dst = static_cast<T *>(r.rawDataMut());
-        const T sa = readLinearTyped(a, targetType, 0u);
-        const keel::usize n = b.numel();
-        for (keel::usize i = 0u; i < n; ++i)
-            dst[i] = op(sa, readLinearTyped(b, targetType, i));
-        return r;
-    }
-    if (b.isScalar()) {
-        auto r = createLikeUninit(a, targetType, mr);
-        T *dst = static_cast<T *>(r.rawDataMut());
-        const T sb = readLinearTyped(b, targetType, 0u);
-        const keel::usize n = a.numel();
-        for (keel::usize i = 0u; i < n; ++i)
-            dst[i] = op(readLinearTyped(a, targetType, i), sb);
-        return r;
-    }
-
-    // Mixed non-scalar types (e.g. SINGLE array + DOUBLE array, or INT32 array + DOUBLE array).
     auto r = createForDimsUninit(outD, targetType, mr);
-    T *dst = static_cast<T *>(r.rawDataMut());
-    forEachNDPair(a.dims(), b.dims(), outD,
-        [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
-            dst[outIdx] = op(readLinearTyped(a, targetType, aOff),
-                             readLinearTyped(b, targetType, bOff));
-        });
+    runCoalescedBroadcast(pa, a.dims(), pb, b.dims(), r.dataMut<T>(), outD, op);
     return r;
 }
 

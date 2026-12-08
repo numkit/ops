@@ -29,7 +29,7 @@ inline keel::f64 evalScalar(FnHandle fn, keel::f64 x, keel::Allocator *mr = null
     if (!out.isScalar() && out.numel() != 1)
         throw Error("callback: handle must return a scalar value", 0, 0, "callback", "",
                     "numkit:callback:nonScalar");
-    return out.elemAsDouble(0);
+    return out.toScalar();
 }
 
 /// Invoke `fn(x)` with a vector argument (x[0..n) packed into a 1xn DOUBLE row);
@@ -37,11 +37,7 @@ inline keel::f64 evalScalar(FnHandle fn, keel::f64 x, keel::Allocator *mr = null
 inline keel::f64 evalVecToScalar(FnHandle fn, const keel::f64 *x, keel::usize n,
                               keel::Allocator *mr = nullptr)
 {
-    Value v = Value::matrix(1, n, ValueType::DOUBLE, mr);
-    if (n) {
-        keel::f64 *d = v.doubleDataMut();
-        for (keel::usize i = 0; i < n; ++i) d[i] = x[i];
-    }
+    Value v = Value::fromRow(keel::ArrayRef<keel::f64>(x, n), mr);
     Value out;
     Value args[1] = {keel::move(v)};
     fn(keel::ArrayRef<Value>(args, 1), keel::MutArrayRef<Value>(&out, 1), mr);

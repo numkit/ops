@@ -7,16 +7,52 @@
 #include <keel/arena.h>
 #include <keel/array.h>
 #include <keel/linalg.h>
+#include <keel/format.h>
 #include <stem/specfun.h>
 #include <numkit/builtin/specfun.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 #include <numkit/ops/helpers.hpp>
 
-
-#include "discrete_detail.hpp"
-
 namespace numkit::builtin {
+
+namespace {
+
+inline bool isExactNonnegInt(keel::f64 v, keel::u64 &outU) noexcept
+{
+    if (!keel::is_finite(v) || v < 0) return false;
+    if (v != keel::floor(v))         return false;
+    if (v > keel::as<keel::f64>(keel::Limits<keel::u64>::kMax))
+        return false;
+    outU = keel::as<keel::u64>(v);
+    return true;
+}
+
+// 11! = 39 916 800 rows of doubles ~ 3.5 GB if we let n=12 through.
+// Capping at n=11 is exactly reference engine's documented hard limit on perms.
+constexpr keel::i32 kPermMaxN = 11;
+
+inline keel::u64 permFactorial(keel::i32 n) noexcept
+{
+    keel::u64 f = 1;
+    for (keel::i32 i = 2; i <= n; ++i) f *= keel::as<keel::u64>(i);
+    return f;
+}
+
+inline keel::f64 factorialDouble(keel::f64 v, const char *fn)
+{
+    if (!keel::is_finite(v) || v < 0 || v != keel::floor(v))
+        throw Error(keel::format("{}: entries must be non-negative integers", fn),
+                     0, 0, fn, "", keel::format("numkit:{}:badArg", fn));
+    if (v > 170.0)
+        return keel::kInf;
+    keel::f64 r = 1.0;
+    const keel::i32 n = keel::as<keel::i32>(v);
+    for (keel::i32 i = 2; i <= n; ++i) r *= keel::as<keel::f64>(i);
+    return r;
+}
+
+} // namespace
 
 // ════════════════════════════════════════════════════════════════════════
 // Number theory

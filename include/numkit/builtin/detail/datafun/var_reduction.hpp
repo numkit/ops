@@ -17,11 +17,6 @@ inline keel::f64 sumScan(const keel::f64 *p, keel::usize n) noexcept
     return keel::vmath::sum<keel::f64>(p, n);
 }
 
-inline keel::f64 sumSquaredDeviationsScan(const keel::f64 *p, keel::usize n, keel::f64 mean) noexcept
-{
-    return keel::vmath::sum_sq_dev<keel::f64>(p, n, mean);
-}
-
 inline void addInto(keel::f64 *dst, const keel::f64 *src, keel::usize n) noexcept
 {
     keel::linalg::blas::axpy<keel::f64>(n, 1.0, src, dst);

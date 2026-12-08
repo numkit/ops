@@ -22,211 +22,137 @@
 #include <numkit/ops/reductions.hpp>
 #include <numkit/ops/rows_helpers.hpp>
 #include <numkit/ops/binary_ops.hpp>
+#include <numkit/ops/blas1.hpp>
+#include <numkit/ops/blas2.hpp>
+#include <numkit/ops/blas3.hpp>
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/la_solve.hpp>
-#include "datafun/cumsum.hpp"
-
-#include <numkit/builtin/elmat.hpp>     // flip()
+#include <numkit/builtin/detail/ops/transpose_kernels.hpp>
 #include <numkit/builtin/ops.hpp>  // transposeNC()
-
-
-#include "matrix_detail.hpp"
 
 namespace numkit::builtin {
 
-
-// ── Shape transformations ────────────────────────────────────────────
 namespace {
-// reshape's compute-side contract — the one violation a size_t-taking
-// C++ caller can still make: the element count must not change. First
-// line of every reshape entry (bugs/closed/lang/
-// reshape-size-arg-validation.md). `dimsDesc` names the requested shape
-// ("5x5") so the message carries both element counts.
-void validateReshapeArgs(const Value &x, keel::ArrayRef<keel::usize> dims)
+
+inline bool cxRowLess(keel::c64 a, keel::c64 b) noexcept
 {
-    keel::usize newNumel = 1;
-    keel::String dimsDesc;
-    for (keel::usize i = 0; i < dims.size(); ++i) {
-        newNumel *= dims[i];
-        if (i) dimsDesc.push_back('x');
-        keel::format_into(dimsDesc, "{}", dims[i]);
+    const bool an = keel::is_nan(a.real()) || keel::is_nan(a.imag());
+    const bool bn = keel::is_nan(b.real()) || keel::is_nan(b.imag());
+    if (an || bn) {
+        if (an && bn) return false;
+        return bn;
     }
-    if (newNumel != x.numel())
-        throw Error(keel::format("reshape: cannot reshape {} elements into {} ({} elements): the "
-                                 "element count must not change — use [] to infer "
-                                 "one dimension.",
-                                 x.numel(), dimsDesc, newNumel),
-                    0, 0, "reshape", "", "numkit:reshape:elementCountMismatch");
-}
-} // namespace
-
-Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pages, keel::Allocator *mr)
-{
-    const keel::usize shape[3] = {rows, cols, pages};
-    validateReshapeArgs(x, keel::ArrayRef<keel::usize>(shape, pages > 0 ? 3 : 2));
-
-    DimsArg d{rows, cols, pages};
-
-    // OBJECT arrays store per-element state, column-major — reshape just
-    // changes the shape (element order preserved), like CELL.
-    if (x.isObject()) {
-        Dims nd = (d.pages > 0) ? Dims(d.rows, d.cols, d.pages) : Dims(d.rows, d.cols);
-        return x.objectReshape(nd, mr);
-    }
-
-    // CELL and STRING store element-wise, not in the raw buffer — memcpy
-    // wouldn't copy Value members.
-    if (x.type() == ValueType::CELL || x.type() == ValueType::STRING) {
-        const bool is3D = d.pages > 0;
-        Value r = (x.type() == ValueType::CELL)
-            ? (is3D ? Value::cell3D(d.rows, d.cols, d.pages)
-                    : Value::cell(d.rows, d.cols))
-            : (is3D ? Value::stringArray3D(d.rows, d.cols, d.pages)
-                    : Value::stringArray(d.rows, d.cols));
-        auto &src = x.cellDataVec();
-        auto &dst = r.cellDataVec();
-        for (keel::usize i = 0; i < src.size() && i < dst.size(); ++i)
-            dst[i] = src[i];
-        return r;
-    }
-
-    Dims newDims = (d.pages > 0) ? Dims(d.rows, d.cols, d.pages) : Dims(d.rows, d.cols);
-    return x.reshapeDims(newDims, mr);
+    return ops::complexMagAngleLess(a, b);
 }
 
-// ND reshape. Same elem-count check, then route to matrixND for nd > 3.
-// CELL/STRING ND not supported yet (matches the 2D/3D behaviour: only
-// CELL/STRING currently handles 2D and 3D shapes via cell3D/stringArray3D).
-Value reshapeND(const Value &x, keel::ArrayRef<keel::usize> dims, keel::Allocator *mr)
+keel::Tuple<Value, Value>
+sortRowsComplex(const Value &x, const keel::i32 *cols, keel::usize nCols,
+                keel::Allocator *mr)
 {
-    const keel::usize nDims = dims.size();
-    validateReshapeArgs(x, dims);
-    return x.reshapeDims(Dims(dims.data(), keel::as<keel::i32>(nDims)), mr);
-}
-
-Value reshape(const Value &x, keel::ArrayRef<keel::usize> dims, keel::Allocator *mr)
-{
-    return reshapeND(x, dims, mr);
-}
-
-// ── pagetranspose / pagectranspose ───────────────────────────────────
-
-Value pagetranspose(const Value &x, keel::Allocator *mr)
-{
-    return pageTransposeAny(x, /*conjugate=*/false, mr);
-}
-
-Value pagectranspose(const Value &x, keel::Allocator *mr)
-{
-    return pageTransposeAny(x, /*conjugate=*/true, mr);
-}
-
-// ── sphere / cylinder / ellipsoid ───────────────────────────────────
-Surface3 sphere(keel::usize n, keel::Allocator *mr)
-{
-    // Match reference engine's parametrisation exactly:
-    //   theta = (-n:2:n)/n * pi          → linspace(-π,  π,  n+1)
-    //   phi   = (-n:2:n)/n * pi/2        → linspace(-π/2, π/2, n+1)
-    //   cosphi(end-points) := 0          (clamp at the poles)
-    //   sintheta(end-points) := 0        (clamp θ at ±π)
-    //   X = cos(phi) * cos(theta)
-    //   Y = cos(phi) * sin(theta)
-    //   Z = sin(phi) * ones(1, n+1)
-    constexpr keel::f64 kPi = keel::kPi;
-    const keel::usize m = n + 1;
-    auto X = Value::matrix(m, m, ValueType::DOUBLE, mr);
-    auto Y = Value::matrix(m, m, ValueType::DOUBLE, mr);
-    auto Z = Value::matrix(m, m, ValueType::DOUBLE, mr);
-    keel::f64 *xd = X.doubleDataMut();
-    keel::f64 *yd = Y.doubleDataMut();
-    keel::f64 *zd = Z.doubleDataMut();
-
-    if (n == 0) return { keel::move(X), keel::move(Y), keel::move(Z) };
+    if (x.dims().is3D() || x.dims().ndim() > 2)
+        throw Error("sortrows: input must be 2D",
+                    0, 0, "sortrows", "", "numkit:sortrows:bad2D");
+    const keel::usize R = x.dims().rows();
+    const keel::usize C = x.dims().cols();
+    if (R == 0)
+        return keel::make_tuple(x, Value::matrix(0, 1, ValueType::DOUBLE, mr));
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> cosPhi(m, scratch.allocator());
-    keel::Array<keel::f64> sinPhi(m, scratch.allocator());
-    for (keel::usize i = 0; i < m; ++i) {
-        const keel::f64 phi = (2.0 * keel::as<keel::f64>(i) - keel::as<keel::f64>(n))
-                              / keel::as<keel::f64>(n) * (kPi / 2.0);
-        cosPhi[i] = keel::cos(phi);
-        sinPhi[i] = keel::sin(phi);
-    }
-    cosPhi[0] = 0.0;
-    cosPhi[m - 1] = 0.0;
-
-    keel::Array<keel::f64> cosTh(m, scratch.allocator());
-    keel::Array<keel::f64> sinTh(m, scratch.allocator());
-    for (keel::usize j = 0; j < m; ++j) {
-        const keel::f64 theta = (2.0 * keel::as<keel::f64>(j) - keel::as<keel::f64>(n))
-                                / keel::as<keel::f64>(n) * kPi;
-        cosTh[j] = keel::cos(theta);
-        sinTh[j] = keel::sin(theta);
-    }
-    sinTh[0] = 0.0;
-    sinTh[m - 1] = 0.0;
-
-    for (keel::usize j = 0; j < m; ++j) {
-        for (keel::usize i = 0; i < m; ++i) {
-            const keel::usize k = j * m + i;
-            xd[k] = cosPhi[i] * cosTh[j] + 0.0;
-            yd[k] = cosPhi[i] * sinTh[j] + 0.0;
-            zd[k] = sinPhi[i] + 0.0;
+    keel::Array<keel::i32> sortKeys(scratch.allocator());
+    if (nCols == 0) {
+        sortKeys.reserve(C);
+        for (keel::usize c = 1; c <= C; ++c) sortKeys.push_back(keel::as<keel::i32>(c));
+    } else {
+        sortKeys.assign(keel::ArrayRef<keel::i32>(cols, nCols));
+        for (keel::i32 rawCol : sortKeys) {
+            const keel::i32 absC = (rawCol < 0) ? -rawCol : rawCol;
+            if (rawCol == 0 || keel::as<keel::usize>(absC) > C)
+                throw Error("sortrows: column index out of range",
+                            0, 0, "sortrows", "", "numkit:sortrows:badCol");
         }
     }
-    return { keel::move(X), keel::move(Y), keel::move(Z) };
+
+    const keel::c64 *src = x.complexData();
+    auto perm = keel::Array<keel::usize>(R, scratch.allocator());
+    for (keel::usize i = 0; i < R; ++i) perm[i] = i;
+    keel::stable_sort(perm.begin(), perm.end(),
+        [&](keel::usize a, keel::usize b) {
+            for (keel::i32 key : sortKeys) {
+                const bool desc = key < 0;
+                const keel::usize c = keel::as<keel::usize>((desc ? -key : key) - 1);
+                const keel::c64 va = src[c * R + a], vb = src[c * R + b];
+                if (cxRowLess(va, vb)) return !desc;
+                if (cxRowLess(vb, va)) return desc;
+            }
+            return false;
+        });
+
+    auto out = Value::matrix(R, C, ValueType::COMPLEX, mr);
+    keel::c64 *dst = out.complexDataMut();
+    for (keel::usize i = 0; i < R; ++i)
+        for (keel::usize c = 0; c < C; ++c)
+            dst[c * R + i] = src[c * R + perm[i]];
+    auto idx = Value::matrix(R, 1, ValueType::DOUBLE, mr);
+    keel::f64 *idxP = idx.doubleDataMut();
+    for (keel::usize i = 0; i < R; ++i)
+        idxP[i] = keel::as<keel::f64>(perm[i] + 1);
+    return keel::make_tuple(keel::move(out), keel::move(idx));
 }
 
-Surface3 cylinder(const Value &R, keel::usize n, keel::Allocator *mr)
+keel::Tuple<Value, Value>
+sortRowsImpl(const Value &x, const keel::i32 *cols, keel::usize nCols, keel::Allocator *mr)
 {
-    // Profile R is a 1-D vector of radii along z. Output is length(R) ×
-    // (n+1). z is linspace(0, 1, length(R)) repeated across columns.
-    constexpr keel::f64 kPi = keel::kPi;
-    const keel::usize rows = R.numel();
-    if (rows == 0) {
-        auto Z = Value::matrix(0, 0, ValueType::DOUBLE, mr);
-        return { Z, Z, Z };
+    if (x.type() == ValueType::COMPLEX)
+        return sortRowsComplex(x, cols, nCols, mr);
+    if (x.dims().is3D() || x.dims().ndim() > 2)
+        throw Error("sortrows: input must be 2D",
+                    0, 0, "sortrows", "", "numkit:sortrows:bad2D");
+    Value m = ops::toDoubleArray(x, mr);
+    const keel::usize R = m.dims().rows();
+    const keel::usize C = m.dims().cols();
+
+    if (R == 0) {
+        auto idx = Value::matrix(0, 1, ValueType::DOUBLE, mr);
+        return keel::make_tuple(keel::move(m), keel::move(idx));
     }
 
-    const keel::usize cols = n + 1;
-    auto X = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
-    auto Y = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
-    auto Z = Value::matrix(rows, cols, ValueType::DOUBLE, mr);
-    keel::f64 *xd = X.doubleDataMut();
-    keel::f64 *yd = Y.doubleDataMut();
-    keel::f64 *zd = Z.doubleDataMut();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
 
-    const keel::f64 *Rd = R.doubleData();
-    for (keel::usize j = 0; j < cols; ++j) {
-        const keel::f64 theta = 2.0 * kPi * keel::as<keel::f64>(j) / keel::as<keel::f64>(n);
-        const keel::f64 ct = keel::cos(theta), st = keel::sin(theta);
-        for (keel::usize i = 0; i < rows; ++i) {
-            const keel::usize k = j * rows + i;
-            xd[k] = Rd[i] * ct;
-            yd[k] = Rd[i] * st;
-            zd[k] = (rows == 1) ? 0.0
-                                 : keel::as<keel::f64>(i) / keel::as<keel::f64>(rows - 1);
+    keel::Array<keel::i32> sortKeys(scratch.allocator());
+    if (nCols == 0) {
+        sortKeys.reserve(C);
+        for (keel::usize c = 1; c <= C; ++c)
+            sortKeys.push_back(keel::as<keel::i32>(c));
+    } else {
+        sortKeys.assign(keel::ArrayRef<keel::i32>(cols, nCols));
+        for (keel::i32 rawCol : sortKeys) {
+            const keel::i32 absC = (rawCol < 0) ? -rawCol : rawCol;
+            if (rawCol == 0 || keel::as<keel::usize>(absC) > C)
+                throw Error("sortrows: column index out of range",
+                            0, 0, "sortrows", "", "numkit:sortrows:badCol");
         }
     }
-    return { keel::move(X), keel::move(Y), keel::move(Z) };
+
+    auto perm = keel::Array<keel::usize>(R, scratch.allocator());
+    for (keel::usize i = 0; i < R; ++i) perm[i] = i;
+
+    const keel::f64 *src = m.doubleData();
+    keel::stable_sort(perm.begin(), perm.end(),
+        [&](keel::usize a, keel::usize b) {
+            return numkit::ops::rowLexCmpByCols(src, C, R, a, b,
+                                                sortKeys.data(), sortKeys.size()) < 0;
+        });
+
+    auto sorted = numkit::ops::collectRowsByIndex(m, perm.data(), perm.size(), mr);
+    auto idx = Value::matrix(R, 1, ValueType::DOUBLE, mr);
+    keel::f64 *idxP = idx.doubleDataMut();
+    for (keel::usize i = 0; i < R; ++i)
+        idxP[i] = keel::as<keel::f64>(perm[i] + 1);
+    return keel::make_tuple(keel::move(sorted), keel::move(idx));
 }
 
-Surface3 ellipsoid(keel::f64 xc, keel::f64 yc, keel::f64 zc, keel::f64 xr, keel::f64 yr, keel::f64 zr, keel::usize n, keel::Allocator *mr)
-{
-    // Same parametrisation as sphere, scaled by (xr, yr, zr) and shifted.
-    auto sph = sphere(n, mr);
-    const keel::usize total = sph.X.numel();
-    keel::f64 *xd = sph.X.doubleDataMut();
-    keel::f64 *yd = sph.Y.doubleDataMut();
-    keel::f64 *zd = sph.Z.doubleDataMut();
-    for (keel::usize k = 0; k < total; ++k) {
-        xd[k] = xc + xr * xd[k];
-        yd[k] = yc + yr * yd[k];
-        zd[k] = zc + zr * zd[k];
-    }
-    return sph;
-}
+} // namespace
 
-// ── peaks ────────────────────────────────────────────────────────────
 Value peaks(keel::usize n, keel::Allocator *mr)
 {
     if (n == 0) return Value::matrix(0, 0, ValueType::DOUBLE, mr);
@@ -254,45 +180,6 @@ Value peaks(keel::usize n, keel::Allocator *mr)
         }
     }
     return Z;
-}
-
-// ── pagemtimes: page-wise matrix multiply ──────────────────────────────
-//
-// reference engine R2020b+ batched matmul. Treats axes 1-2 of each operand as the
-// matrix (M×K, K×N) and axes ≥3 as a batch index. Output batch shape is
-// the NumPy broadcast of the two batch shapes. Supports DOUBLE and
-// SINGLE (mixed → SINGLE, matching reference engine's promotion rule).
-//
-//   Z = pagemtimes(X, Y)                     // tx = ty = None
-//   Z = pagemtimes(X, "transpose", Y, "none")
-//
-// 'transpose' / 'ctranspose' transpose each X (or Y) page before
-// multiply. For real input the two flags are identical (no imaginary
-// component to conjugate). 2D × 2D collapses to ordinary matmul. One
-// operand may be 2D (broadcast across the other's batch dims).
-
-
-Value pagemtimes(const Value &x, const Value &y, keel::Allocator *mr)
-{
-    return pagemtimes(x, TranspOp::None, y, TranspOp::None, mr);
-}
-
-Value pagemtimes(const Value &x, TranspOp tx, const Value &y, TranspOp ty, keel::Allocator *mr)
-{
-    // reference engine type promotion: COMPLEX wins over real; SINGLE wins over
-    // DOUBLE. Integer/logical/char inputs are rejected — pagemtimes
-    // requires floating or complex inputs.
-    auto isFloatLike = [](ValueType t) {
-        return t == ValueType::DOUBLE || t == ValueType::SINGLE || t == ValueType::COMPLEX;
-    };
-    if (!isFloatLike(x.type()) || !isFloatLike(y.type()))
-        throw Error("pagemtimes: inputs must be 'single', 'double', or complex",
-                     0, 0, "pagemtimes", "", "numkit:pagemtimes:type");
-    if (x.isComplex() || y.isComplex())
-        return pagemtimesImpl<keel::c64>(x, tx, y, ty, mr);
-    if (x.type() == ValueType::SINGLE || y.type() == ValueType::SINGLE)
-        return pagemtimesImpl<keel::f32  >(x, tx, y, ty, mr);
-    return     pagemtimesImpl<keel::f64 >(x, tx, y, ty, mr);
 }
 
 Value diag(const Value &x, keel::Allocator *mr)
@@ -390,16 +277,14 @@ keel::Tuple<Value, Value> sortComplex(const Value &x, keel::i32 dim, bool descen
                 }
                 keel::stable_sort(buf.begin(), buf.end(),
                           [descend, nanFirst](const auto &a, const auto &b) {
-                              const keel::f64 am = keel::abs(a.first), bm = keel::abs(b.first);
-                              const bool an = keel::is_nan(am), bn = keel::is_nan(bm);
+                              const bool an = keel::is_nan(a.first.real()) || keel::is_nan(a.first.imag());
+                              const bool bn = keel::is_nan(b.first.real()) || keel::is_nan(b.first.imag());
                               if (an || bn) {
                                   if (an && bn) return false;
                                   return nanFirst ? an : bn;
                               }
-                              if (am != bm) return descend ? (am > bm) : (am < bm);
-                              const keel::f64 aa = keel::arg(a.first), ba = keel::arg(b.first);
-                              if (aa != ba) return descend ? (aa > ba) : (aa < ba);
-                              return false;
+                              return descend ? ops::complexMagAngleLess(b.first, a.first)
+                                             : ops::complexMagAngleLess(a.first, b.first);
                           });
                 for (keel::usize k = 0; k < N; ++k) {
                     const keel::usize rIdx = (sortDim == 0) ? k : rr;

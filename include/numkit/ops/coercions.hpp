@@ -92,7 +92,7 @@ namespace numkit::ops {
     if (n == 0u)
         return Value::forDims(x.dims(), ValueType::DOUBLE, mr);
     if (x.isScalar() && x.type() != ValueType::OBJECT)
-        return Value::scalar(x.elemAsDouble(0u), mr);
+        return Value::scalar(x.toScalar(), mr);
     Value out = Value::forDimsUninit(x.dims(), ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     switch (x.type()) {
@@ -171,6 +171,28 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
     }
 }
 
+/// Widen real numeric/logical/char inputs to DOUBLE while keeping DOUBLE and COMPLEX unchanged.
+[[nodiscard]] inline Value widenToFloat64(const Value &v, keel::Allocator *mr = nullptr)
+{
+    const ValueType t = v.type();
+    if (t == ValueType::DOUBLE || t == ValueType::COMPLEX)
+        return v;
+    if (t == ValueType::SINGLE || t == ValueType::LOGICAL
+        || t == ValueType::CHAR || isIntegerType(t)) {
+        return toDoubleArray(v, mr);
+    }
+    return v;
+}
+
+/// Canonical lexicographic complex ordering: sort by magnitude squared, then phase angle `atan2(im, re)`.
+[[nodiscard]] inline bool complexMagAngleLess(keel::c64 a, keel::c64 b) noexcept
+{
+    const keel::f64 ma = a.real() * a.real() + a.imag() * a.imag();
+    const keel::f64 mb = b.real() * b.real() + b.imag() * b.imag();
+    if (ma != mb) return ma < mb;
+    return keel::atan2(a.imag(), a.real()) < keel::atan2(b.imag(), b.real());
+}
+
 /// Coerce single/logical/char/int/string scalars to DOUBLE while preserving DOUBLE and COMPLEX.
 [[nodiscard]] inline Value toDoubleMatrixWithStringCodes(const Value &v, keel::Allocator *mr = nullptr)
 {
@@ -179,17 +201,13 @@ inline void packSquareMatrixSequence(const Value &a0, const Value &a1,
         return v;
     if (t == ValueType::STRING) {
         const keel::String sv = v.toString(mr);
-        Value out = Value::matrix(1u, sv.size(), ValueType::DOUBLE, mr);
+        Value out = Value::matrixUninit(1u, sv.size(), ValueType::DOUBLE, mr);
         keel::f64 *od = out.doubleDataMut();
         for (keel::usize i = 0u; i < sv.size(); ++i)
             od[i] = keel::as<keel::f64>(keel::as<keel::u8>(sv.data()[i]));
         return out;
     }
-    if (t == ValueType::SINGLE || t == ValueType::LOGICAL
-        || t == ValueType::CHAR || isIntegerType(t)) {
-        return toDoubleArray(v, mr);
-    }
-    return v;
+    return widenToFloat64(v, mr);
 }
 
 /// Build a `1 x numel(v)` DOUBLE or COMPLEX row scaled by `factor`.

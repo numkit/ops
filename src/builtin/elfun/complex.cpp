@@ -254,17 +254,16 @@ Value unwrap(const Value &p, keel::f64 tol, keel::i32 /*dim*/, keel::Allocator *
     if (n <= 1)
         return out;
 
-    constexpr keel::f64 kTwoPi = keel::kTau;
     keel::f64 dp_corr = 0.0;
 
     for (keel::usize i = 1; i < n; ++i) {
         keel::f64 d = data[i] - data[i - 1];
         if (d > tol) {
-            keel::f64 jumps = keel::floor((d + tol) / kTwoPi);
-            dp_corr -= jumps * kTwoPi;
+            keel::f64 jumps = keel::floor((d + tol) / keel::kTau);
+            dp_corr -= jumps * keel::kTau;
         } else if (d < -tol) {
-            keel::f64 jumps = keel::floor((-d + tol) / kTwoPi);
-            dp_corr += jumps * kTwoPi;
+            keel::f64 jumps = keel::floor((-d + tol) / keel::kTau);
+            dp_corr += jumps * keel::kTau;
         }
         data[i] += dp_corr;
     }

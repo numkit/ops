@@ -23,15 +23,82 @@
 #include <numkit/ops/rows_helpers.hpp>
 #include <numkit/ops/binary_ops.hpp>
 #include <numkit/ops/la_solve.hpp>
-#include "datafun/cumsum.hpp"
 
-#include <numkit/builtin/elmat.hpp>     // flip()
 #include <numkit/builtin/ops.hpp>  // transposeNC()
 
 
 #include "matrix_detail.hpp"
 
 namespace numkit::builtin {
+
+namespace {
+
+void magicOdd(keel::f64 *p, keel::usize N)
+{
+    keel::usize r = 0;
+    keel::usize c = N / 2;
+    for (keel::usize k = 1; k <= N * N; ++k) {
+        p[r * N + c] = keel::as<keel::f64>(k);
+        const keel::usize nr = (r == 0) ? (N - 1) : (r - 1);
+        const keel::usize nc = (c + 1) % N;
+        if (p[nr * N + nc] != 0.0) {
+            r = (r + 1) % N;
+        } else {
+            r = nr;
+            c = nc;
+        }
+    }
+}
+
+void magicDoublyEven(keel::f64 *p, keel::usize N)
+{
+    const keel::usize total = N * N;
+    for (keel::usize i = 0; i < N; ++i)
+        for (keel::usize j = 0; j < N; ++j) {
+            const keel::usize k = i * N + j + 1;
+            const keel::usize mi = i % 4;
+            const keel::usize mj = j % 4;
+            const bool diag = (mi == mj) || (mi + mj == 3);
+            p[i * N + j] = keel::as<keel::f64>(diag ? (total + 1 - k) : k);
+        }
+}
+
+void magicSinglyEven(keel::f64 *p, keel::usize N)
+{
+    const keel::usize P = N / 2;
+    const keel::usize S = P * P;
+    const keel::usize K = (N - 2) / 4;
+
+    keel::Array<keel::f64> sq(P * P, 0.0);
+    magicOdd(sq.data(), P);
+
+    for (keel::usize i = 0; i < P; ++i) {
+        for (keel::usize j = 0; j < P; ++j) {
+            const keel::f64 s = sq[i * P + j];
+            p[(i)     * N + (j)]     = s;
+            p[(i)     * N + (j + P)] = s + 2.0 * S;
+            p[(i + P) * N + (j)]     = s + 3.0 * S;
+            p[(i + P) * N + (j + P)] = s + 1.0 * S;
+        }
+    }
+
+    auto swapRowsAtCol = [&](keel::usize col) {
+        for (keel::usize r = 0; r < P; ++r)
+            keel::swap(p[r * N + col], p[(r + P) * N + col]);
+    };
+    for (keel::usize c = 0; c < K; ++c)
+        swapRowsAtCol(c);
+    for (keel::usize c = N - K + 1; c < N && K > 0; ++c)
+        swapRowsAtCol(c);
+
+    const keel::usize mid = K;
+    if (mid < P) {
+        keel::swap(p[mid * N + 0], p[(mid + P) * N + 0]);
+        keel::swap(p[mid * N + K], p[(mid + P) * N + K]);
+    }
+}
+
+} // namespace
 
 // ════════════════════════════════════════════════════════════════════════
 // Public API
@@ -241,10 +308,8 @@ Value toeplitz(const Value &cV, const Value &rV, keel::Allocator *mr)
 
     // Real path (DOUBLE or SINGLE output; class preserved).
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto c = valueToScratchDoubles(cV, scratch);
-    keel::Array<keel::f64> r(scratch.allocator());
-    if (single1) r.assign(c);
-    else         r = valueToScratchDoubles(rV, scratch);
+    const keel::ArrayRef<keel::f64> c = cV.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> r = single1 ? c : rV.viewDouble(scratch);
 
     // T[i,j] = c[i-j] (i>=j) else r[j-i]. reference engine silently overrides r[0]
     // with c[0] when both are given (r[0] is never read here).
@@ -302,10 +367,15 @@ Value hankel(const Value &cV, const Value &rV, keel::Allocator *mr)
     }
 
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto c = valueToScratchDoubles(cV, scratch);
-    keel::Array<keel::f64> r(scratch.allocator());
-    if (single1) r.assign(m, 0.0);
-    else         r = valueToScratchDoubles(rV, scratch);
+    const keel::ArrayRef<keel::f64> c = cV.viewDouble(scratch);
+    keel::Array<keel::f64> rZero(scratch.allocator());
+    keel::ArrayRef<keel::f64> r{};
+    if (!single1) {
+        r = rV.viewDouble(scratch);
+    } else {
+        rZero.assign(m, 0.0);
+        r = {rZero.data(), m};
+    }
 
     const ValueType ot = anySingle ? ValueType::SINGLE : ValueType::DOUBLE;
     auto M = Value::matrix(m, n, ot, mr);
@@ -330,7 +400,7 @@ Value hankel(const Value &cV, const Value &rV, keel::Allocator *mr)
 Value vander(const Value &vV, keel::Allocator *mr)
 {
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto v = valueToScratchDoubles(vV, scratch);
+    const keel::ArrayRef<keel::f64> v = vV.viewDouble(scratch);
     const keel::usize n = v.size();
     if (n == 0)
         return Value::matrix(0, 0, ValueType::DOUBLE, mr);
@@ -348,7 +418,7 @@ Value vander(const Value &vV, keel::Allocator *mr)
 Value compan(const Value &pV, keel::Allocator *mr)
 {
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto p = valueToScratchDoubles(pV, scratch);
+    const keel::ArrayRef<keel::f64> p = pV.viewDouble(scratch);
     const keel::usize pn = p.size();
     if (pn < 2)
         return Value::matrix(0, 0, ValueType::DOUBLE, mr);

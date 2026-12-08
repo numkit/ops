@@ -22,13 +22,228 @@
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/error.hpp>
 
+#include <keel/math.h>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/parallel_for.hpp>
-
+#include <numkit/ops/reductions.hpp>
 
 #include "manip_detail.hpp"
 
 namespace numkit::builtin {
+
+namespace detail {
+
+Value flipCellStr(const Value &x, keel::i32 axis, const char *fn, keel::Allocator *mr)
+{
+    const auto &d = x.dims();
+    if (d.ndim() > 2)
+        throw Error(keel::format("{}: cell/string arrays support up to 2-D", fn),
+                    0, 0, fn, "", keel::format("numkit:{}:cellRank", fn));
+    const keel::usize R = d.rows(), C = d.cols();
+    Value r = makeCellOrString(x.type(), R, C, mr);
+    if (x.numel() == 0) return r;
+    const keel::usize flipDim = (axis == 0) ? R : (axis == 1) ? C : 1;
+    if (axis > 1 || flipDim <= 1) {
+        for (keel::usize i = 0; i < x.numel(); ++i) copyCellElem(r, i, x, i);
+        return r;
+    }
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr) {
+            const keel::usize outIdx = c * R + rr;
+            const keel::usize srcIdx = (axis == 0) ? (c * R + (R - 1 - rr))
+                                                   : ((C - 1 - c) * R + rr);
+            copyCellElem(r, outIdx, x, srcIdx);
+        }
+    return r;
+}
+
+Value flipNDAlongAxis(const Value &x, keel::i32 axis, const char *fn, keel::Allocator *mr)
+{
+    const ValueType t = x.type();
+    if (isCellOrString(t)) return flipCellStr(x, axis, fn, mr);
+    if (x.isObject()) {
+        const auto &d = x.dims();
+        const keel::i32 nd = d.ndim();
+        const keel::usize flipDim = (axis < nd) ? d.dim(axis) : 1;
+        const keel::usize total = d.numel();
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        keel::Array<keel::usize> map(total, scratch.allocator());
+        if (flipDim <= 1) {
+            for (keel::usize i = 0; i < total; ++i) map[i] = i;
+        } else {
+            keel::usize B = 1;
+            for (keel::i32 i = 0; i < axis; ++i) B *= d.dim(i);
+            keel::usize O = 1;
+            for (keel::i32 i = axis + 1; i < nd; ++i) O *= d.dim(i);
+            for (keel::usize o = 0; o < O; ++o) {
+                const keel::usize outerBase = o * flipDim * B;
+                for (keel::usize i = 0; i < flipDim; ++i)
+                    for (keel::usize b = 0; b < B; ++b)
+                        map[outerBase + i * B + b] = outerBase + (flipDim - 1 - i) * B + b;
+            }
+        }
+        return x.objectGather(map.data(), d, mr);
+    }
+    if (t == ValueType::STRUCT || t == ValueType::FUNC_HANDLE)
+        throw Error(keel::format("{}: ND fallback does not support type '{}'", fn, mtypeName(t)),
+                    0, 0, fn, "", keel::format("numkit:{}:typeND", fn));
+    const auto &d = x.dims();
+    const keel::i32 nd = d.ndim();
+    constexpr keel::i32 kMaxNd = Dims::kMaxRank;
+    if (nd > kMaxNd)
+        throw Error(keel::format("{}: rank exceeds 32", fn),
+                    0, 0, fn, "", keel::format("numkit:{}:tooManyDims", fn));
+
+    keel::usize outDimArr[kMaxNd];
+    for (keel::i32 i = 0; i < nd; ++i) outDimArr[i] = d.dim(i);
+    auto r = Value::matrixNDUninit(outDimArr, nd, t, mr);
+    if (x.numel() == 0) return r;
+
+    const keel::usize es = elementSize(t);
+    const char *src = static_cast<const char *>(x.rawData());
+    char *dst = static_cast<char *>(r.rawDataMut());
+
+    const keel::usize flipDim = (axis < nd) ? d.dim(axis) : 1;
+    if (flipDim <= 1) {
+        keel::mem_copy(dst, src, x.numel() * es);
+        return r;
+    }
+
+    keel::usize B = 1;
+    for (keel::i32 i = 0; i < axis; ++i) B *= d.dim(i);
+    keel::usize O = 1;
+    for (keel::i32 i = axis + 1; i < nd; ++i) O *= d.dim(i);
+
+    const keel::usize totalBytes = O * flipDim * B * es;
+    if (totalBytes >= 256u * 1024u && O >= 2u) {
+        numkit::detail::parallel_for(O, 1u,
+            [=](keel::usize o0, keel::usize o1) {
+                for (keel::usize o = o0; o < o1; ++o) {
+                    const keel::usize outerBase = o * flipDim * B;
+                    for (keel::usize i = 0; i < flipDim; ++i) {
+                        keel::mem_copy(dst + (outerBase + i * B) * es,
+                                       src + (outerBase + (flipDim - 1 - i) * B) * es,
+                                       B * es);
+                    }
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+    } else if (totalBytes >= 256u * 1024u && flipDim >= 2u) {
+        numkit::detail::parallel_for(flipDim, 1u,
+            [=](keel::usize i0, keel::usize i1) {
+                for (keel::usize o = 0; o < O; ++o) {
+                    const keel::usize outerBase = o * flipDim * B;
+                    for (keel::usize i = i0; i < i1; ++i) {
+                        keel::mem_copy(dst + (outerBase + i * B) * es,
+                                       src + (outerBase + (flipDim - 1 - i) * B) * es,
+                                       B * es);
+                    }
+                }
+            },
+            numkit::detail::kElementwiseMaxWorkers);
+    } else {
+        for (keel::usize o = 0; o < O; ++o) {
+            const keel::usize outerBase = o * flipDim * B;
+            for (keel::usize i = 0; i < flipDim; ++i) {
+                keel::mem_copy(dst + (outerBase + i * B) * es,
+                               src + (outerBase + (flipDim - 1 - i) * B) * es,
+                               B * es);
+            }
+        }
+    }
+    return r;
+}
+
+} // namespace detail
+
+namespace {
+
+inline void trilPageBytes(const char *src, char *dst, keel::usize R, keel::usize C,
+                          keel::i32 k, keel::usize es)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr) {
+            const keel::i32 diff = keel::as<keel::i32>(c) - keel::as<keel::i32>(rr);
+            const keel::usize off = (c * R + rr) * es;
+            if (diff <= k) keel::mem_copy(dst + off, src + off, es);
+            else           keel::mem_zero(dst + off, es);
+        }
+}
+
+inline void triuPageBytes(const char *src, char *dst, keel::usize R, keel::usize C,
+                          keel::i32 k, keel::usize es)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr) {
+            const keel::i32 diff = keel::as<keel::i32>(c) - keel::as<keel::i32>(rr);
+            const keel::usize off = (c * R + rr) * es;
+            if (diff >= k) keel::mem_copy(dst + off, src + off, es);
+            else           keel::mem_zero(dst + off, es);
+        }
+}
+
+template <typename PageBytesFn>
+Value trilTriuND(const Value &x, keel::i32 k, PageBytesFn pageFn, const char *fn, keel::Allocator *mr)
+{
+    const auto &dd = x.dims();
+    constexpr keel::i32 kMaxNd = Dims::kMaxRank;
+    const keel::i32 nd = dd.ndim();
+    if (nd > kMaxNd)
+        throw Error(keel::format("{}: rank exceeds 32", fn),
+                    0, 0, fn, "", keel::format("numkit:{}:tooManyDims", fn));
+    const ValueType t = x.type();
+    if (t == ValueType::CELL || t == ValueType::STRUCT || t == ValueType::STRING
+        || t == ValueType::FUNC_HANDLE)
+        throw Error(keel::format("{}: ND fallback does not support type '{}'", fn, mtypeName(t)),
+                    0, 0, fn, "", keel::format("numkit:{}:typeND", fn));
+
+    const keel::usize R = dd.rows(), C = dd.cols();
+    keel::usize outDimArr[kMaxNd];
+    for (keel::i32 i = 0; i < nd; ++i) outDimArr[i] = dd.dim(i);
+    auto r = Value::matrixND(outDimArr, nd, t, mr);
+    if (x.numel() == 0) return r;
+
+    const keel::usize es = elementSize(t);
+    const char *src = static_cast<const char *>(x.rawData());
+    char *dst = static_cast<char *>(r.rawDataMut());
+    const keel::usize pageBytes = R * C * es;
+    forEachOuterPage(dd, [&](keel::usize pp, const keel::usize *) {
+        pageFn(src + pp * pageBytes, dst + pp * pageBytes, R, C, k, es);
+    });
+    return r;
+}
+
+keel::Array<keel::usize> repelemMap(const Value &counts, keel::usize dimLen, const keel::ArenaTemp &arena)
+{
+    keel::Array<keel::usize> map(arena.allocator());
+    auto checkCount = [](keel::f64 c) -> keel::usize {
+        if (!(c >= 0.0) || keel::floor(c) != c)
+            throw Error("repelem: replication counts must be nonnegative integers",
+                        0, 0, "repelem", "", "numkit:repelem:badCount");
+        return keel::as<keel::usize>(c);
+    };
+    if (counts.isScalar()) {
+        const keel::usize rep = checkCount(counts.toScalar());
+        map.reserve(dimLen * rep);
+        for (keel::usize i = 0; i < dimLen; ++i)
+            for (keel::usize k = 0; k < rep; ++k) map.push_back(i);
+        return map;
+    }
+    if (counts.type() != ValueType::DOUBLE)
+        throw Error("repelem: count vector must be DOUBLE",
+                    0, 0, "repelem", "", "numkit:repelem:type");
+    if (counts.numel() != dimLen)
+        throw Error("repelem: count vector length must equal the dimension size",
+                    0, 0, "repelem", "", "numkit:repelem:countLen");
+    const keel::f64 *cd = counts.doubleData();
+    for (keel::usize i = 0; i < dimLen; ++i) {
+        const keel::usize rep = checkCount(cd[i]);
+        for (keel::usize k = 0; k < rep; ++k) map.push_back(i);
+    }
+    return map;
+}
+
+} // namespace
 
 
 // ────────────────────────────────────────────────────────────────────
@@ -119,7 +334,7 @@ Value flip(const Value &x, keel::i32 dim1Based, keel::Allocator *mr)
     } else {
         axis = dim1Based - 1;
     }
-    return flipNDAlongAxis(x, axis, "flip", mr);
+    return detail::flipNDAlongAxis(x, axis, "flip", mr);
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -257,342 +472,5 @@ Value repelem(const Value &x, const Value &rCounts, const Value &cCounts,
     return r;
 }
 
-// ────────────────────────────────────────────────────────────────────
-// Pack 32: paddata / trimdata / resize
-// ────────────────────────────────────────────────────────────────────
-//
-// Vector-only for now; row/column orientation is preserved. Numeric
-// inputs only — the pad cell is `0` (matches reference engine R2024 default).
-
-
-Value paddata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::f64 fillValue, keel::Allocator *mr)
-{
-    if (!v.isEmpty() && v.type() != ValueType::DOUBLE)
-        throw Error("paddata: only DOUBLE inputs supported",
-                     0, 0, "paddata", "", "numkit:paddata:type");
-    const auto &d = v.dims();
-    if (d.ndim() > 2)
-        throw Error("paddata: only 1-D or 2-D inputs supported",
-                     0, 0, "paddata", "", "numkit:paddata:rank");
-
-    const bool isRight = side.equals_ignore_ascii_case("right") || side.equals_ignore_ascii_case("trailing");
-    const bool isLeft = side.equals_ignore_ascii_case("left") || side.equals_ignore_ascii_case("leading");
-    const bool isBoth = side.equals_ignore_ascii_case("both");
-    if (!isRight && !isLeft && !isBoth)
-        throw Error("paddata: side must be 'trailing', 'leading', or 'both'",
-                     0, 0, "paddata", "", "numkit:paddata:badSide");
-
-    // Determine operating dimension: 1 = rows, 2 = cols.
-    keel::i32 opDim = dim;
-    if (opDim <= 0) {
-        if (d.rows() == 1 && d.cols() >= 1) opDim = 2;
-        else if (d.rows() == 0 && d.cols() == 0) opDim = 2;
-        else opDim = 1;
-    }
-
-    const keel::usize R = d.rows(), C = d.cols();
-    const keel::usize cur = (opDim == 1) ? R : C;
-    if (cur >= n) return v;
-
-    const keel::usize padTotal = n - cur;
-    keel::usize padBefore = 0;
-    if (isLeft)      padBefore = padTotal;
-    else if (isBoth) padBefore = padTotal / 2;
-
-    if (opDim == 1) {
-        const keel::usize outC = (R == 0 && C == 0) ? 1 : C;
-        auto out = Value::matrix(n, outC, ValueType::DOUBLE, mr);
-        keel::f64 *dst = out.doubleDataMut();
-        for (keel::usize i = 0; i < n * outC; ++i) dst[i] = fillValue;
-        if (R > 0 && C > 0) {
-            const keel::f64 *src = v.doubleData();
-            for (keel::usize c = 0; c < C; ++c)
-                keel::copy_n(src + c * R, R, dst + c * n + padBefore);
-        }
-        return out;
-    } else {
-        const keel::usize outR = (R == 0 && C == 0) ? 1 : R;
-        auto out = Value::matrix(outR, n, ValueType::DOUBLE, mr);
-        keel::f64 *dst = out.doubleDataMut();
-        for (keel::usize i = 0; i < outR * n; ++i) dst[i] = fillValue;
-        if (R > 0 && C > 0) {
-            const keel::f64 *src = v.doubleData();
-            keel::copy_n(src, R * C, dst + padBefore * outR);
-        }
-        return out;
-    }
-}
-
-Value paddata(const Value &v, keel::usize n, keel::Allocator *mr)
-{
-    if (!isVectorLike(v))
-        throw Error("paddata: vector input required",
-                     0, 0, "paddata", "", "numkit:paddata:notVector");
-    return paddata(v, n, 0, "trailing", 0.0, mr);
-}
-
-Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side, keel::Allocator *mr)
-{
-    return paddata(x, len, dim, side, 0.0, mr);
-}
-
-Value trimdata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::Allocator *mr)
-{
-    if (!v.isEmpty() && v.type() != ValueType::DOUBLE)
-        throw Error("trimdata: only DOUBLE inputs supported",
-                     0, 0, "trimdata", "", "numkit:trimdata:type");
-    const auto &d = v.dims();
-    if (d.ndim() > 2)
-        throw Error("trimdata: only 1-D or 2-D inputs supported",
-                     0, 0, "trimdata", "", "numkit:trimdata:rank");
-
-    const bool isRight = side.equals_ignore_ascii_case("right") || side.equals_ignore_ascii_case("trailing");
-    const bool isLeft = side.equals_ignore_ascii_case("left") || side.equals_ignore_ascii_case("leading");
-    const bool isBoth = side.equals_ignore_ascii_case("both");
-    if (!isRight && !isLeft && !isBoth)
-        throw Error("trimdata: side must be 'trailing', 'leading', or 'both'",
-                     0, 0, "trimdata", "", "numkit:trimdata:badSide");
-
-    keel::i32 opDim = dim;
-    if (opDim <= 0) {
-        if (d.rows() == 1 && d.cols() >= 1) opDim = 2;
-        else opDim = 1;
-    }
-
-    const keel::usize R = d.rows(), C = d.cols();
-    const keel::usize cur = (opDim == 1) ? R : C;
-    if (cur <= n) return v;
-
-    const keel::usize trimTotal = cur - n;
-    keel::usize keepStart = 0;
-    if (isLeft)      keepStart = trimTotal;
-    else if (isBoth) keepStart = trimTotal / 2;
-
-    if (opDim == 1) {
-        auto out = Value::matrix(n, C, ValueType::DOUBLE, mr);
-        if (n > 0 && C > 0) {
-            const keel::f64 *src = v.doubleData();
-            keel::f64 *dst = out.doubleDataMut();
-            for (keel::usize c = 0; c < C; ++c)
-                keel::copy_n(src + c * R + keepStart, n, dst + c * n);
-        }
-        return out;
-    } else {
-        auto out = Value::matrix(R, n, ValueType::DOUBLE, mr);
-        if (R > 0 && n > 0) {
-            const keel::f64 *src = v.doubleData();
-            keel::f64 *dst = out.doubleDataMut();
-            keel::copy_n(src + keepStart * R, R * n, dst);
-        }
-        return out;
-    }
-}
-
-Value trimdata(const Value &v, keel::usize n, keel::Allocator *mr)
-{
-    if (!isVectorLike(v))
-        throw Error("trimdata: vector input required",
-                     0, 0, "trimdata", "", "numkit:trimdata:notVector");
-    return trimdata(v, n, 0, "trailing", mr);
-}
-
-Value resize(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::f64 fillValue, keel::Allocator *mr)
-{
-    const auto &d = v.dims();
-    keel::i32 opDim = dim;
-    if (opDim <= 0) {
-        if (d.rows() == 1 && d.cols() >= 1) opDim = 2;
-        else if (d.rows() == 0 && d.cols() == 0) opDim = 2;
-        else opDim = 1;
-    }
-    const keel::usize cur = (opDim == 1) ? d.rows() : d.cols();
-    return (cur < n) ? paddata(v, n, dim, side, fillValue, mr)
-                     : trimdata(v, n, dim, side, mr);
-}
-
-Value resize(const Value &v, keel::usize n, keel::Allocator *mr)
-{
-    return (v.numel() < n) ? paddata(v, n, mr) : trimdata(v, n, mr);
-}
-
-Value head(const Value &x, keel::usize k, keel::Allocator *mr)
-{
-    if (x.isEmpty()) return x;
-    const auto &d = x.dims();
-    const keel::usize R = d.rows();
-    const keel::usize C = d.cols();
-    const keel::usize r = keel::min(k, R);
-    if (r == R) return x;
-    const keel::usize totalElems = x.numel();
-    const keel::usize elemSize = totalElems > 0 ? (x.rawBytes() / totalElems) : sizeof(keel::f64);
-    auto out = Value::matrix(r, C, x.type(), mr);
-    if (elemSize > 0 && x.rawData() != nullptr) {
-        for (keel::usize c = 0; c < C; ++c) {
-            const char *srcCol = static_cast<const char *>(x.rawData()) + c * R * elemSize;
-            char *dstCol = static_cast<char *>(out.rawDataMut()) + c * r * elemSize;
-            keel::mem_copy(dstCol, srcCol, r * elemSize);
-        }
-    }
-    return out;
-}
-
-Value tail(const Value &x, keel::usize k, keel::Allocator *mr)
-{
-    if (x.isEmpty()) return x;
-    const auto &d = x.dims();
-    const keel::usize R = d.rows();
-    const keel::usize C = d.cols();
-    const keel::usize r = keel::min(k, R);
-    if (r == R) return x;
-    const keel::usize startRow = R - r;
-    const keel::usize totalElems = x.numel();
-    const keel::usize elemSize = totalElems > 0 ? (x.rawBytes() / totalElems) : sizeof(keel::f64);
-    auto out = Value::matrix(r, C, x.type(), mr);
-    if (elemSize > 0 && x.rawData() != nullptr) {
-        for (keel::usize c = 0; c < C; ++c) {
-            const char *srcCol = static_cast<const char *>(x.rawData()) + (c * R + startRow) * elemSize;
-            char *dstCol = static_cast<char *>(out.rawDataMut()) + c * r * elemSize;
-            keel::mem_copy(dstCol, srcCol, r * elemSize);
-        }
-    }
-    return out;
-}
-
-Value bsxfun(keel::StringRef op, const Value &a, const Value &b, keel::Allocator *mr)
-{
-    if (op == "plus" || op == "@plus") return plus(a, b, mr);
-    if (op == "minus" || op == "@minus") return minus(a, b, mr);
-    if (op == "times" || op == "@times") return times(a, b, mr);
-    if (op == "rdivide" || op == "@rdivide") return rdivide(a, b, mr);
-    if (op == "ldivide" || op == "@ldivide") return ldivide(a, b, mr);
-    if (op == "power" || op == "@power") return power(a, b, mr);
-    if (op == "eq" || op == "@eq") return eq(a, b, mr);
-    if (op == "ne" || op == "@ne") return ne(a, b, mr);
-    if (op == "lt" || op == "@lt") return lt(a, b, mr);
-    if (op == "le" || op == "@le") return le(a, b, mr);
-    if (op == "gt" || op == "@gt") return gt(a, b, mr);
-    if (op == "ge" || op == "@ge") return ge(a, b, mr);
-    if (op == "and" || op == "@and") return logical_and(a, b, mr);
-    if (op == "or" || op == "@or") return logical_or(a, b, mr);
-    if (op == "xor" || op == "@xor") return logical_xor(a, b, mr);
-    if (op == "max" || op == "@max") return max(a, b, mr);
-    if (op == "min" || op == "@min") return min(a, b, mr);
-    if (op == "atan2" || op == "@atan2") return atan2(a, b, mr);
-    if (op == "hypot" || op == "@hypot") return hypot(a, b, mr);
-    if (op == "mod" || op == "@mod") return mod(a, b, mr);
-    if (op == "rem" || op == "@rem") return rem(a, b, mr);
-    throw Error(keel::format("bsxfun: unsupported function '{}'", op), 0, 0, "bsxfun", "", "numkit:bsxfun:unsupported");
-}
-
-// ── sub2ind / ind2sub (see manip.hpp) ─────────────────────────────────
-
-Value sub2ind(const Value &siz, keel::ArrayRef<Value> subs,
-              keel::Allocator *mr)
-{
-    const keel::usize nDims = siz.numel();
-    if (nDims == 0)
-        throw Error("sub2ind: siz must not be empty",
-                     0, 0, "sub2ind", "", "numkit:sub2ind:badSiz");
-    if (subs.empty())
-        throw Error("sub2ind: requires at least 1 subscript",
-                     0, 0, "sub2ind", "", "numkit:sub2ind:nargin");
-
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto dims = keel::Array<keel::usize>(nDims, scratch.allocator());
-    for (keel::usize i = 0; i < nDims; ++i)
-        dims[i] = keel::as<keel::usize>(siz.doubleData()[i]);
-
-    const keel::usize nSubs = subs.size();
-    if (nSubs > nDims)
-        throw Error("sub2ind: too many subscript arrays for given siz",
-                     0, 0, "sub2ind", "", "numkit:sub2ind:tooManySubs");
-
-    // All sub arrays must agree on shape; result inherits that shape.
-    const Value &shapeRef = subs[0];
-    const keel::usize outN = shapeRef.numel();
-    for (keel::usize a = 0; a < nSubs; ++a)
-        if (subs[a].numel() != outN)
-            throw Error("sub2ind: subscript arrays must be the same size",
-                         0, 0, "sub2ind", "", "numkit:sub2ind:shape");
-
-    auto r = (shapeRef.isScalar())
-                ? Value::scalar(0.0, mr)
-                : Value::matrix(shapeRef.dims().rows(), shapeRef.dims().cols(),
-                                ValueType::DOUBLE, mr);
-    keel::f64 *dst = r.doubleDataMut();
-    // Strides for column-major: stride[0]=1, stride[1]=dim0, stride[2]=dim0*dim1.
-    auto strideOfDim = [&](keel::usize d) {
-        keel::usize s = 1;
-        for (keel::usize i = 0; i < d && i < nDims; ++i) s *= dims[i];
-        return s;
-    };
-    for (keel::usize k = 0; k < outN; ++k) {
-        keel::usize lin = 0;
-        for (keel::usize d = 0; d < nSubs; ++d) {
-            const keel::f64 sd = subs[d].isScalar() ? subs[d].toScalar()
-                                                 : subs[d].doubleData()[k];
-            const keel::usize idx = keel::as<keel::usize>(sd) - 1;  // 1-based → 0-based
-            lin += idx * strideOfDim(d);
-        }
-        dst[k] = keel::as<keel::f64>(lin + 1);  // back to 1-based
-    }
-    return r;
-}
-
-keel::Array<Value> ind2sub(const Value &siz, const Value &ind, keel::usize nout,
-                           keel::Allocator *mr)
-{
-    const keel::usize nDims = siz.numel();
-    if (nDims == 0)
-        throw Error("ind2sub: siz must not be empty",
-                     0, 0, "ind2sub", "", "numkit:ind2sub:badSiz");
-
-    keel::ArenaTemp scratch = keel::get_scratch(mr);
-    auto dims = keel::Array<keel::usize>(nDims, scratch.allocator());
-    for (keel::usize i = 0; i < nDims; ++i)
-        dims[i] = keel::as<keel::usize>(siz.doubleData()[i]);
-
-    const keel::usize outDims = (nout == 0) ? nDims : nout;
-    const keel::usize outN = ind.numel();
-
-    // Build effective dim list: outDims entries. The first outDims-1
-    // match siz; the last absorbs the product of remaining dims.
-    auto effDim = [&](keel::usize d) -> keel::usize {
-        if (d + 1 < outDims) return d < nDims ? dims[d] : 1;
-        keel::usize r = 1;
-        for (keel::usize i = d; i < nDims; ++i) r *= dims[i];
-        return r ? r : 1;
-    };
-    keel::Array<keel::usize> stride(outDims, scratch.allocator());
-    {
-        keel::usize s = 1;
-        for (keel::usize d = 0; d < outDims; ++d) {
-            stride[d] = s;
-            s *= effDim(d);
-        }
-    }
-
-    auto makeLike = [&]() {
-        return ind.isScalar()
-                   ? Value::scalar(0.0, mr)
-                   : Value::matrix(ind.dims().rows(), ind.dims().cols(),
-                                   ValueType::DOUBLE, mr);
-    };
-    keel::Array<Value> rs(mr);
-    rs.reserve(outDims);
-    for (keel::usize i = 0; i < outDims; ++i) rs.push_back(makeLike());
-
-    for (keel::usize k = 0; k < outN; ++k) {
-        const keel::f64 iv = ind.isScalar() ? ind.toScalar() : ind.doubleData()[k];
-        keel::usize lin = keel::as<keel::usize>(iv) - 1;
-        for (keel::usize d = 0; d < outDims; ++d) {
-            const keel::usize v = (d + 1 < outDims)
-                                 ? (lin / stride[d]) % effDim(d)
-                                 : (lin / stride[d]);
-            rs[d].doubleDataMut()[k] = keel::as<keel::f64>(v + 1);
-        }
-    }
-    return rs;
-}
 
 } // namespace numkit::builtin

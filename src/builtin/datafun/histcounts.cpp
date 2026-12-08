@@ -23,7 +23,8 @@
 
 namespace numkit::builtin {
 
-
+using detail::histcBin;
+using detail::validateEdges;
 
 // ── histcounts / discretize ────────────────────────────────────────
 

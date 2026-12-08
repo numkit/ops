@@ -25,28 +25,6 @@ namespace numkit::ops {
     return 1;
 }
 
-/// Iterate contiguous `f64` slices of `x`:
-/// - If `x` is a row vector (`1 x L`, `L > 1`), invokes `fn(0, slice[0..L))` once.
-/// - Otherwise (`R x C`), invokes `fn(c, col_slice[0..R))` for `c = 0 .. C-1` (zero-copy when `x` is `DOUBLE`).
-template <typename Fn>
-inline void forEachVecOrCols(const Value &x, Fn &&fn)
-{
-    const Dims &d = x.dims();
-    const keel::usize rows = d.rows();
-    const keel::usize cols = d.cols();
-    if (rows == 0u || cols == 0u) return;
-
-    auto scratch = keel::get_scratch();
-    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
-    if (rows == 1u && cols > 1u) {
-        fn(keel::usize{0}, xv);
-    } else {
-        for (keel::usize c = 0u; c < cols; ++c) {
-            fn(c, keel::ArrayRef<keel::f64>(xv.data() + c * rows, rows));
-        }
-    }
-}
-
 /// Transform each vector/column of `x` into an output `DOUBLE` `Value` whose slice length is `outSliceLen`:
 /// - Row vector `1 x L` produces `1 x outSliceLen`.
 /// - Column vector or matrix `R x C` (`R != 1`) produces `outSliceLen x C`.

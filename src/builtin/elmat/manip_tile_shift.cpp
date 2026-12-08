@@ -22,13 +22,99 @@
 #include <numkit/value/shape_ops.hpp>
 #include <numkit/value/error.hpp>
 
+#include <keel/math.h>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/parallel_for.hpp>
-
 
 #include "manip_detail.hpp"
 
 namespace numkit::builtin {
+
+namespace {
+
+inline void rot90OncePage(const keel::f64 *src, keel::f64 *dst, keel::usize R, keel::usize C)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            dst[rr * C + (C - 1 - c)] = src[c * R + rr];
+}
+
+inline void rot180Page(const keel::f64 *src, keel::f64 *dst, keel::usize R, keel::usize C)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            dst[(C - 1 - c) * R + (R - 1 - rr)] = src[c * R + rr];
+}
+
+inline void rot270Page(const keel::f64 *src, keel::f64 *dst, keel::usize R, keel::usize C)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            dst[(R - 1 - rr) * C + c] = src[c * R + rr];
+}
+
+inline void rot90OncePageBytes(const char *src, char *dst,
+                               keel::usize R, keel::usize C, keel::usize es)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            keel::mem_copy(dst + (rr * C + (C - 1 - c)) * es,
+                           src + (c * R + rr) * es, es);
+}
+
+inline void rot180PageBytes(const char *src, char *dst,
+                            keel::usize R, keel::usize C, keel::usize es)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            keel::mem_copy(dst + ((C - 1 - c) * R + (R - 1 - rr)) * es,
+                           src + (c * R + rr) * es, es);
+}
+
+inline void rot270PageBytes(const char *src, char *dst,
+                            keel::usize R, keel::usize C, keel::usize es)
+{
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr)
+            keel::mem_copy(dst + ((R - 1 - rr) * C + c) * es,
+                           src + (c * R + rr) * es, es);
+}
+
+Value rot90CellStr(const Value &x, keel::i32 kMod, keel::Allocator *mr)
+{
+    const auto &d = x.dims();
+    if (d.ndim() > 2)
+        throw Error("rot90: cell/string arrays support up to 2-D",
+                    0, 0, "rot90", "", "numkit:rot90:cellRank");
+    const keel::usize R = d.rows(), C = d.cols();
+    const ValueType t = x.type();
+    if (kMod == 0 || kMod == 2) {
+        Value r = detail::makeCellOrString(t, R, C, mr);
+        if (x.numel() == 0) return r;
+        for (keel::usize c = 0; c < C; ++c)
+            for (keel::usize rr = 0; rr < R; ++rr) {
+                const keel::usize outIdx = c * R + rr;
+                const keel::usize srcIdx = (kMod == 0)
+                    ? (c * R + rr)
+                    : ((C - 1 - c) * R + (R - 1 - rr));
+                detail::copyCellElem(r, outIdx, x, srcIdx);
+            }
+        return r;
+    }
+    Value r = detail::makeCellOrString(t, C, R, mr);
+    if (x.numel() == 0) return r;
+    for (keel::usize c = 0; c < C; ++c)
+        for (keel::usize rr = 0; rr < R; ++rr) {
+            const keel::usize srcIdx = c * R + rr;
+            const keel::usize outIdx = (kMod == 1)
+                ? ((C - 1 - c) + rr * C)
+                : (c + (R - 1 - rr) * C);
+            detail::copyCellElem(r, outIdx, x, srcIdx);
+        }
+    return r;
+}
+
+} // namespace
 
 // ────────────────────────────────────────────────────────────────────
 // repmat
@@ -301,9 +387,9 @@ inline void reverseColTyped(const T *src, T *dst, keel::usize R)
 Value fliplr(const Value &x, keel::Allocator *mr)
 {
     const auto &dd = x.dims();
-    if (isCellOrString(x.type())) return flipCellStr(x, 1, "fliplr", mr);
-    if (x.isObject()) return flipNDAlongAxis(x, 1, "fliplr", mr); // flip dim 2
-    if (dd.ndim() >= 4) return flipNDAlongAxis(x, 1, "fliplr", mr);
+    if (detail::isCellOrString(x.type())) return detail::flipCellStr(x, 1, "fliplr", mr);
+    if (x.isObject()) return detail::flipNDAlongAxis(x, 1, "fliplr", mr); // flip dim 2
+    if (dd.ndim() >= 4) return detail::flipNDAlongAxis(x, 1, "fliplr", mr);
 
     // POD types (DOUBLE/CHAR/LOGICAL/COMPLEX/single/int) copy raw bytes — flip
     // is a pure rearrangement, so it is type-preserving (cell/string handled
@@ -340,9 +426,9 @@ Value fliplr(const Value &x, keel::Allocator *mr)
 Value flipud(const Value &x, keel::Allocator *mr)
 {
     const auto &dd = x.dims();
-    if (isCellOrString(x.type())) return flipCellStr(x, 0, "flipud", mr);
-    if (x.isObject()) return flipNDAlongAxis(x, 0, "flipud", mr); // flip dim 1
-    if (dd.ndim() >= 4) return flipNDAlongAxis(x, 0, "flipud", mr);
+    if (detail::isCellOrString(x.type())) return detail::flipCellStr(x, 0, "flipud", mr);
+    if (x.isObject()) return detail::flipNDAlongAxis(x, 0, "flipud", mr); // flip dim 1
+    if (dd.ndim() >= 4) return detail::flipNDAlongAxis(x, 0, "flipud", mr);
 
     // POD types copy raw bytes — type-preserving (cell/string handled above).
     const ValueType t = x.type();
@@ -416,7 +502,7 @@ Value rot90(const Value &x, keel::i32 k, keel::Allocator *mr)
     keel::i32 kMod = k % 4;
     if (kMod < 0) kMod += 4;
 
-    if (isCellOrString(x.type())) return rot90CellStr(x, kMod, mr);
+    if (detail::isCellOrString(x.type())) return rot90CellStr(x, kMod, mr);
 
     const auto &dd = x.dims();
     const keel::i32 nd = dd.ndim();
@@ -557,171 +643,5 @@ Value rot90(const Value &x, keel::i32 k, keel::Allocator *mr)
 // reference engine:
 //   circshift(V, k)        — vector: rotate by k (positive = right/down).
 //   circshift(M, k)        — matrix: shift along first non-singleton dim.
-//   circshift(M, [r c])    — shift rows by r, cols by c.
-// Modulo arithmetic ensures shifts >= dim length wrap correctly.
-// Negative shifts work via the same modulo (k%n then add n if negative).
-
-Value circshift(const Value &x, keel::i64 k, keel::Allocator *mr)
-{
-    const auto &dd = x.dims();
-    // Non-DOUBLE (char / logical / complex / cell / string): circshift is a
-    // pure rearrangement — route through the type-agnostic ND permute. Scalar
-    // k shifts along the first non-singleton dimension.
-    if (x.type() != ValueType::DOUBLE) {
-        if (x.isScalar() || x.numel() == 0) return x;
-        keel::i32 fnsd = 0;
-        for (keel::i32 i = 0; i < dd.ndim(); ++i)
-            if (dd.dim(i) > 1) { fnsd = i; break; }
-        keel::i64 sh[Dims::kMaxRank] = {0};
-        sh[fnsd] = k;
-        return circshiftND(x, keel::ArrayRef<keel::i64>(sh, fnsd + 1), mr);
-    }
-    if (x.isScalar()) return Value::scalar(x.toScalar(), mr);
-    if (dd.isVector()) {
-        const keel::usize n = x.numel();
-        auto r = Value::matrix(dd.rows(), dd.cols(), ValueType::DOUBLE, mr);
-        const keel::usize sh = wrap(k, n);
-        for (keel::usize i = 0; i < n; ++i)
-            r.doubleDataMut()[i] = x.doubleData()[(i + n - sh) % n];
-        return r;
-    }
-    // 2D / 3D matrix: scalar k shifts along first non-singleton dim.
-    // For 2D matrices that's dim=1 (rows). For 3D, dim 1 too (since
-    // rows is typically > 1).
-    return circshift(x, k, 0, mr);
-}
-
-Value circshiftND(const Value &x, keel::ArrayRef<keel::i64> shifts, keel::Allocator *mr)
-{
-    const ValueType t = x.type();
-    // STRING arrays + struct arrays + function-handle arrays are deferred.
-    if (t == ValueType::STRUCT || t == ValueType::FUNC_HANDLE
-        || t == ValueType::STRING)
-        throw Error(keel::format("circshift: does not support type '{}'", mtypeName(t)),
-                     0, 0, "circshift", "", "numkit:circshift:typeND");
-    const auto &d = x.dims();
-    const keel::i32 nd = d.ndim();
-    constexpr keel::i32 kMaxNd = Dims::kMaxRank;
-    if (nd > kMaxNd)
-        throw Error("circshift: rank exceeds 32",
-                     0, 0, "circshift", "", "numkit:circshift:tooManyDims");
-
-    const bool isCell = (t == ValueType::CELL);
-    if (isCell && nd > 2)
-        throw Error("circshift: cell array rank > 2 not supported",
-                     0, 0, "circshift", "", "numkit:circshift:cellND");
-
-    keel::usize outDims[kMaxNd];
-    for (keel::i32 i = 0; i < nd; ++i) outDims[i] = d.dim(i);
-    // CELL needs proper cell storage (Value::matrixND does not allocate it).
-    Value r = isCell ? Value::cell(outDims[0], nd >= 2 ? outDims[1] : 1, mr)
-                     : Value::matrixND(outDims, nd, t, mr);
-    if (x.numel() == 0) return r;
-
-    const keel::i32 nshifts = keel::as<keel::i32>(shifts.size());
-    keel::usize shiftMod[kMaxNd] = {0};
-    for (keel::i32 i = 0; i < nd; ++i) {
-        const keel::i64 s = (i < nshifts) ? shifts[i] : 0;
-        shiftMod[i] = wrap(s, d.dim(i));
-    }
-
-    // OBJECT: build the per-element shifted source map → objectGather.
-    if (x.isObject()) {
-        keel::usize strides[kMaxNd];
-        computeStridesColMajor(d, strides);
-        const keel::usize total = d.numel();
-        keel::ArenaTemp scratch = keel::get_scratch(mr);
-        keel::Array<keel::usize> map(total, scratch.allocator());
-        for (keel::usize dstLin = 0; dstLin < total; ++dstLin) {
-            keel::usize rem = dstLin, srcLin = 0;
-            for (keel::i32 i = nd - 1; i >= 0; --i) {
-                const keel::usize coord = rem / strides[i];
-                rem -= coord * strides[i];
-                const keel::usize srcCoord = (coord + d.dim(i) - shiftMod[i]) % d.dim(i);
-                srcLin += srcCoord * strides[i];
-            }
-            map[dstLin] = srcLin;
-        }
-        return x.objectGather(map.data(), d, mr);
-    }
-
-    // CELL permutes element-by-element (Value copy); POD types copy raw
-    // bytes. circshift is a pure rearrangement, so it is type-agnostic.
-    const keel::usize es = isCell ? 0 : elementSize(t);
-    const char *src = isCell ? nullptr : static_cast<const char *>(x.rawData());
-    char *dst = isCell ? nullptr : static_cast<char *>(r.rawDataMut());
-    auto copyElem = [&](keel::usize dIdx, keel::usize sIdx) {
-        if (isCell) r.cellAt(dIdx) = x.cellAt(sIdx);
-        else        keel::mem_copy(dst + dIdx * es, src + sIdx * es, es);
-    };
-    const keel::usize R = d.dim(0);
-    const keel::usize shift0 = shiftMod[0];
-
-    if (nd == 1) {
-        for (keel::usize i = 0; i < R; ++i)
-            copyElem(i, (i + R - shift0) % R);
-        return r;
-    }
-
-    keel::usize srcStrides[kMaxNd];
-    computeStridesColMajor(d, srcStrides);
-
-    keel::usize outerDimsArr[kMaxNd];
-    for (keel::i32 i = 1; i < nd; ++i) outerDimsArr[i - 1] = d.dim(i);
-    Dims outerIter(outerDimsArr, nd - 1);
-
-    keel::usize outerCoords[kMaxNd] = {0};
-    do {
-        keel::usize srcOuterOff = 0, dstOuterOff = 0;
-        for (keel::i32 i = 1; i < nd; ++i) {
-            const keel::usize dimI = d.dim(i);
-            const keel::usize srcCoord = (outerCoords[i - 1] + dimI - shiftMod[i]) % dimI;
-            srcOuterOff += srcCoord * srcStrides[i];
-            dstOuterOff += outerCoords[i - 1] * srcStrides[i];
-        }
-        if (shift0 == 0) {
-            if (isCell)
-                for (keel::usize i = 0; i < R; ++i) copyElem(dstOuterOff + i, srcOuterOff + i);
-            else
-                keel::mem_copy(dst + dstOuterOff * es, src + srcOuterOff * es, R * es);
-        } else {
-            for (keel::usize i = 0; i < R; ++i)
-                copyElem(dstOuterOff + i, srcOuterOff + (i + R - shift0) % R);
-        }
-    } while (incrementCoords(outerCoords, outerIter));
-
-    return r;
-}
-
-Value circshift(const Value &x, keel::i64 kRow, keel::i64 kCol, keel::Allocator *mr)
-{
-    const auto &dd = x.dims();
-    // Non-DOUBLE: route through the type-agnostic ND permute (shift dim1 by
-    // kRow, dim2 by kCol; higher dims unshifted).
-    if (x.type() != ValueType::DOUBLE) {
-        if (x.isScalar() || x.numel() == 0) return x;
-        const keel::i64 shifts[2] = {kRow, kCol};
-        return circshiftND(x, keel::ArrayRef<keel::i64>(shifts, 2), mr);
-    }
-    if (x.isScalar()) return Value::scalar(x.toScalar(), mr);
-    if (dd.is3D()) {
-        const keel::usize R = dd.rows(), C = dd.cols(), P = dd.pages();
-        auto r = Value::matrix3d(R, C, P, ValueType::DOUBLE, mr);
-        for (keel::usize pp = 0; pp < P; ++pp)
-            shift2D(x.doubleData() + pp * R * C,
-                    r.doubleDataMut() + pp * R * C,
-                    R, C, kRow, kCol);
-        return r;
-    }
-    if (dd.ndim() >= 4) {
-        const keel::i64 shifts[2] = {kRow, kCol};
-        return circshiftND(x, keel::ArrayRef<keel::i64>(shifts, 2), mr);
-    }
-    const keel::usize R = dd.rows(), C = dd.cols();
-    auto r = Value::matrix(R, C, ValueType::DOUBLE, mr);
-    shift2D(x.doubleData(), r.doubleDataMut(), R, C, kRow, kCol);
-    return r;
-}
-
 
 } // namespace numkit::builtin

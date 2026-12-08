@@ -8,6 +8,7 @@
 #include <numkit/builtin/datafun.hpp>
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/rows_helpers.hpp>
 
@@ -21,6 +22,108 @@
 #include "discrete_detail.hpp"
 
 namespace numkit::builtin {
+
+namespace {
+
+using detail::DoubleHashEq0;
+using detail::RowKey;
+using detail::RowKeyHash;
+using detail::RowKeyEq;
+using detail::rowHasNan;
+using detail::extractRow;
+using detail::rowLexCmp;
+using detail::emptyRowsResult;
+using detail::validateUniqueRowsInput;
+
+struct IndexedVal {
+    keel::f64 v;
+    keel::usize origIdx;
+};
+
+inline Value emptyRow(keel::Allocator *alloc)
+{
+    return Value::matrix(1, 0, ValueType::DOUBLE, alloc);
+}
+
+inline bool cxUniqLess(keel::c64 a, keel::c64 b) noexcept
+{
+    const bool an = keel::is_nan(a.real()) || keel::is_nan(a.imag());
+    const bool bn = keel::is_nan(b.real()) || keel::is_nan(b.imag());
+    if (an || bn) return bn && !an; // non-NaN < NaN
+    return ops::complexMagAngleLess(a, b);
+}
+
+inline bool cxUniqEqual(keel::c64 a, keel::c64 b) noexcept
+{
+    return a.real() == b.real() && a.imag() == b.imag(); // NaN never equal
+}
+
+keel::Tuple<Value, Value, Value>
+uniqueComplexFull(const Value &x, bool stable, bool last, keel::Allocator *alloc)
+{
+    const keel::usize n = x.numel();
+    const keel::c64 *p = x.complexData();
+    keel::ArenaTemp scratch = keel::get_scratch(alloc);
+
+    struct UC { keel::c64 v; keel::usize firstIdx; };
+    keel::Array<UC> uniq(scratch.allocator());
+    keel::Array<keel::usize> ic0(n, scratch.allocator()); // original -> 0-based pos in uniq
+    for (keel::usize i = 0; i < n; ++i) {
+        const keel::c64 z = p[i];
+        const bool nanComp = keel::is_nan(z.real()) || keel::is_nan(z.imag());
+        keel::usize found = keel::as<keel::usize>(-1);
+        if (!nanComp)
+            for (keel::usize k = 0; k < uniq.size(); ++k)
+                if (cxUniqEqual(uniq[k].v, z)) { found = k; break; }
+        if (found == keel::as<keel::usize>(-1)) { ic0[i] = uniq.size(); uniq.push_back({z, i}); }
+        else { ic0[i] = found; if (last) uniq[found].firstIdx = i; }
+    }
+
+    const keel::usize u = uniq.size();
+    keel::Array<keel::usize> perm(u, scratch.allocator());
+    for (keel::usize k = 0; k < u; ++k) perm[k] = k;
+    if (!stable)
+        keel::stable_sort(perm.begin(), perm.end(),
+                         [&](keel::usize a, keel::usize b) { return cxUniqLess(uniq[a].v, uniq[b].v); });
+    keel::Array<keel::usize> newRank(u, scratch.allocator());
+    for (keel::usize k = 0; k < u; ++k) newRank[perm[k]] = k;
+
+    auto cOut  = Value::matrix(1, u, ValueType::COMPLEX, alloc);
+    auto iaRow = Value::matrix(1, u, ValueType::DOUBLE, alloc);
+    auto icRow = Value::matrix(1, n, ValueType::DOUBLE, alloc);
+    keel::c64 *cd = cOut.complexDataMut();
+    keel::f64 *ia = iaRow.doubleDataMut();
+    keel::f64 *ici = icRow.doubleDataMut();
+    for (keel::usize k = 0; k < u; ++k) {
+        cd[k] = uniq[perm[k]].v;
+        ia[k] = keel::as<keel::f64>(uniq[perm[k]].firstIdx + 1);
+    }
+    for (keel::usize i = 0; i < n; ++i)
+        ici[i] = keel::as<keel::f64>(newRank[ic0[i]] + 1);
+    return keel::make_tuple(keel::move(cOut), keel::move(iaRow), keel::move(icRow));
+}
+
+keel::HashSet<keel::f64, DoubleHashEq0>
+hashSetNoNaN(const Value &x, keel::Allocator *alloc)
+{
+    keel::HashSet<keel::f64, DoubleHashEq0> s(alloc);
+    s.reserve(x.numel() / 2 + 1);
+    const keel::f64 *p = x.doubleData();
+    const keel::usize n = x.numel();
+    for (keel::usize i = 0; i < n; ++i)
+        if (!keel::is_nan(p[i])) s.insert(p[i]);
+    return s;
+}
+
+inline bool nearlyEqualTol(keel::f64 x, keel::f64 y, keel::f64 tol) noexcept
+{
+    if (x == y) return true;
+    if (keel::is_nan(x) || keel::is_nan(y)) return false;
+    const keel::f64 s = keel::max(keel::abs(x), keel::abs(y));
+    return keel::abs(x - y) <= tol * keel::max(1.0, s);
+}
+
+} // namespace
 
 
 // ── unique ─────────────────────────────────────────────────────────
@@ -42,10 +145,10 @@ Value unique(const Value &x, bool stable, keel::Allocator *alloc)
         keel::Array<keel::f64> out(scratch.allocator());
         out.reserve(n);
         for (keel::usize i = 0; i < n; ++i) {
-            if (keel::is_nan(p[i])) out.push_back(keel::Limits<keel::f64>::quiet_nan());
+            if (keel::is_nan(p[i])) out.push_back(keel::kNaN);
             else if (seen.insert(p[i])) out.push_back(p[i]);
         }
-        return rowFromVec(out.data(), out.size(), alloc);
+        return Value::fromRow(out.as_ref(), alloc);
     }
 
     keel::HashSet<keel::f64, DoubleHashEq0> seen(scratch.allocator());
@@ -62,8 +165,8 @@ Value unique(const Value &x, bool stable, keel::Allocator *alloc)
         out.push_back(v);
     keel::sort(out.begin(), out.end());
     for (keel::usize i = 0; i < nanCount; ++i)
-        out.push_back(keel::Limits<keel::f64>::quiet_nan());
-    return rowFromVec(out.data(), out.size(), alloc);
+        out.push_back(keel::kNaN);
+    return Value::fromRow(out.as_ref(), alloc);
 }
 
 keel::Tuple<Value, Value, Value>
@@ -96,7 +199,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
             seen.reserve(lastIdx.size() + n / 2);
             for (keel::usize i = 0; i < n; ++i) {
                 if (keel::is_nan(p[i])) {
-                    uVals.push_back(keel::Limits<keel::f64>::quiet_nan());
+                    uVals.push_back(keel::kNaN);
                     iaVec.push_back(keel::as<keel::f64>(i + 1));
                     ic[i] = keel::as<keel::f64>(uVals.size());
                     continue;
@@ -118,7 +221,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
             // 'stable' (default): first-occurrence order.
             for (keel::usize i = 0; i < n; ++i) {
                 if (keel::is_nan(p[i])) {
-                    uVals.push_back(keel::Limits<keel::f64>::quiet_nan());
+                    uVals.push_back(keel::kNaN);
                     iaVec.push_back(keel::as<keel::f64>(i + 1));
                     ic[i] = keel::as<keel::f64>(uVals.size());
                 } else {
@@ -166,7 +269,7 @@ uniqueWithIndices(const Value &x, bool stable, bool last,
                   return a.v < b.v;
               });
     for (keel::usize idx : nanIdxOrder)
-        sorted.push_back({keel::Limits<keel::f64>::quiet_nan(), idx});
+        sorted.push_back({keel::kNaN, idx});
 
     keel::HashMap<keel::f64, keel::usize, DoubleHashEq0> rankByValue(scratch.allocator());
     rankByValue.reserve(firstIdx.size());
@@ -409,7 +512,7 @@ Value complexSetOp(const Value &a, const Value &b, CxSetOp op, bool stable,
 
     if (!stable)
         keel::stable_sort(out.begin(), out.end(),
-                         [](keel::c64 x, keel::c64 y) { return cxUniqLess(x, y); });
+                         [](keel::c64 x, keel::c64 y) { return ops::complexMagAngleLess(x, y); });
 
     auto r = Value::matrix(1, out.size(), ValueType::COMPLEX, alloc);
     if (!out.empty())
@@ -464,7 +567,7 @@ Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *all
         const keel::f64 *pbS = b.doubleData();
         for (keel::usize i = 0; i < b.numel(); ++i)
             if (!keel::is_nan(pbS[i]) && seen.insert(pbS[i])) out.push_back(pbS[i]);
-        return rowFromVec(out.data(), out.size(), alloc);
+        return Value::fromRow(out.as_ref(), alloc);
     }
     auto s = hashSetNoNaN(a, scratch.allocator());
     const keel::f64 *pb = b.doubleData();
@@ -474,7 +577,7 @@ Value setUnion(const Value &a, const Value &b, bool stable, keel::Allocator *all
     out.reserve(s.size());
     for (keel::f64 v : s) out.push_back(v);
     keel::sort(out.begin(), out.end());
-    return rowFromVec(out.data(), out.size(), alloc);
+    return Value::fromRow(out.as_ref(), alloc);
 }
 
 Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
@@ -492,7 +595,7 @@ Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator 
             if (!keel::is_nan(v) && setB.contains(v) && seen.insert(v))
                 out.push_back(v);
         }
-        return rowFromVec(out.data(), out.size(), alloc);
+        return Value::fromRow(out.as_ref(), alloc);
     }
     const bool aSmaller = a.numel() <= b.numel();
     const Value &small = aSmaller ? a : b;
@@ -513,7 +616,7 @@ Value setIntersect(const Value &a, const Value &b, bool stable, keel::Allocator 
             out.push_back(v);
     }
     keel::sort(out.begin(), out.end());
-    return rowFromVec(out.data(), out.size(), alloc);
+    return Value::fromRow(out.as_ref(), alloc);
 }
 
 Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *alloc)
@@ -534,7 +637,7 @@ Value setDiff(const Value &a, const Value &b, bool stable, keel::Allocator *allo
             out.push_back(v);
     }
     if (!stable) keel::sort(out.begin(), out.end());
-    return rowFromVec(out.data(), out.size(), alloc);
+    return Value::fromRow(out.as_ref(), alloc);
 }
 
 
@@ -563,7 +666,7 @@ Value setxor(const Value &a, const Value &b, keel::Allocator *alloc)
     for (keel::f64 v : sa) if (!sb.contains(v)) out.push_back(v);
     for (keel::f64 v : sb) if (!sa.contains(v)) out.push_back(v);
     keel::sort(out.begin(), out.end());
-    return rowFromVec(out.data(), out.size(), alloc);
+    return Value::fromRow(out.as_ref(), alloc);
 }
 
 Value allunique(const Value &x, keel::Allocator *alloc)
@@ -665,7 +768,7 @@ Value uniquetol(const Value &x, keel::f64 tol, keel::Allocator *mr)
             out.push_back(v);
         }
     }
-    return rowFromVec(out.data(), out.size(), mr);
+    return Value::fromRow(out.as_ref(), mr);
 }
 
 } // namespace numkit::builtin

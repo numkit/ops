@@ -10,27 +10,29 @@
 
 #include <keel/core.h>
 #include <keel/algo.h>
-#include <keel/tuple.h>
+#include <keel/arena.h>
+#include <keel/array.h>
+#include <keel/complex.h>
+#include <keel/format.h>
 #include <keel/math.h>
 #include <keel/memory.h>
-#include <keel/complex.h>
+#include <keel/small_array.h>
+#include <keel/thread_pool.h>
+#include <keel/tuple.h>
+#include <keel/vmath.h>
 #include <numkit/builtin/elmat.hpp>       // reshape (for 'all')
-#include <numkit/builtin/elfun.hpp>      // exp / log adapters
 #include <numkit/builtin/datafun.hpp>
-#include <numkit/builtin/elfun.hpp>       // abs adapter
-#include <numkit/builtin/elfun.hpp>   // sin / cos adapters
+#include <numkit/builtin/elfun.hpp>       // abs / exp / log / sin / cos adapters
 
 #include <numkit/value/value.hpp>
 #include <numkit/value/error.hpp>
 
+#include <numkit/ops/coercions.hpp>
 #include <numkit/ops/helpers.hpp>
 #include <numkit/ops/parallel_for.hpp>
 #include <numkit/ops/reductions.hpp>
 #include "var_reduction.hpp"  // for sumScan + addInto
 #include "../elfun/_unary_hint.hpp"  // 3-arg sin/cos/exp/log/abs hint overloads
-
-
-#include "reductions_detail.hpp"
 
 namespace numkit::builtin {
 
@@ -39,6 +41,96 @@ namespace numkit::builtin {
 // ════════════════════════════════════════════════════════════════════════
 
 namespace {
+
+// Generic column-/dim-wise reducer: applies op(acc, x) and initializes
+// acc with init. For 2D: reduces across rows -> row vector of cols. For 3D:
+// reduces along first non-singleton dimension. For vectors/scalars: scalar.
+template<typename Op>
+Value reduce(const Value &x, Op op, keel::f64 init, keel::Allocator *mr, bool meanMode = false)
+{
+    // reference engine: a default reduction of the 0x0 empty [] returns the scalar
+    // identity, NOT a 1x0 empty: sum([])=0, prod([])=1, mean([])=NaN.
+    // (Partial empties like zeros(0,3) keep their per-column shape and are
+    // handled by the matrix path below.)
+    if (x.dims().ndim() == 2 && x.dims().rows() == 0 && x.dims().cols() == 0)
+        return Value::scalar(meanMode ? keel::kNaN : init, mr);
+
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+
+    if (x.dims().isVector() || x.isScalar()) {
+        keel::f64 acc = init;
+        for (keel::usize i = 0; i < xv.size(); ++i)
+            acc = op(acc, xv[i]);
+        if (meanMode)
+            acc /= keel::as<keel::f64>(xv.size());
+        return Value::scalar(acc, mr);
+    }
+
+    const keel::usize R = x.dims().rows(), C = x.dims().cols();
+
+    if (x.dims().is3D()) {
+        const keel::usize P = x.dims().pages();
+        const keel::i32 redDim = (R > 1) ? 0 : (C > 1) ? 1 : 2;
+        const keel::usize outR = (redDim == 0) ? 1 : R;
+        const keel::usize outC = (redDim == 1) ? 1 : C;
+        const keel::usize outP = (redDim == 2) ? 1 : P;
+        const keel::usize N = (redDim == 0) ? R : (redDim == 1) ? C : P;
+        auto r = Value::matrix3d(outR, outC, outP, ValueType::DOUBLE, mr);
+        for (keel::usize pp = 0; pp < outP; ++pp)
+            for (keel::usize c = 0; c < outC; ++c)
+                for (keel::usize rr = 0; rr < outR; ++rr) {
+                    keel::f64 acc = init;
+                    for (keel::usize k = 0; k < N; ++k) {
+                        const keel::usize rIdx = (redDim == 0) ? k : rr;
+                        const keel::usize cIdx = (redDim == 1) ? k : c;
+                        const keel::usize pIdx = (redDim == 2) ? k : pp;
+                        acc = op(acc, xv[pIdx * R * C + cIdx * R + rIdx]);
+                    }
+                    if (meanMode)
+                        acc /= keel::as<keel::f64>(N);
+                    r.doubleDataMut()[pp * outR * outC + c * outR + rr] = acc;
+                }
+        return r;
+    }
+
+    auto r = Value::matrix(1, C, ValueType::DOUBLE, mr);
+    for (keel::usize c = 0; c < C; ++c) {
+        keel::f64 acc = init;
+        for (keel::usize rr = 0; rr < R; ++rr)
+            acc = op(acc, xv[c * R + rr]);
+        if (meanMode)
+            acc /= keel::as<keel::f64>(R);
+        r.doubleDataMut()[c] = acc;
+    }
+    return r;
+}
+
+template <bool IsMax>
+inline bool complexBetter(keel::c64 v, keel::c64 best, bool allReal) noexcept
+{
+    if (allReal)
+        return IsMax ? (v.real() > best.real()) : (v.real() < best.real());
+    return IsMax ? ops::complexMagAngleLess(best, v)
+                 : ops::complexMagAngleLess(v, best);
+}
+
+template <bool IsMax>
+inline keel::c64 complexMinMaxPick(keel::c64 a, keel::c64 b, bool omitNan)
+{
+    const bool aNan = keel::is_nan(a.real()) || keel::is_nan(a.imag());
+    const bool bNan = keel::is_nan(b.real()) || keel::is_nan(b.imag());
+    if (omitNan) {
+        if (aNan && bNan) return a;
+        if (aNan)         return b;
+        if (bNan)         return a;
+    } else {
+        if (aNan) return a;
+        if (bNan) return b;
+    }
+    return complexBetter<IsMax>(a, b, /*allReal=*/false) ? a : b;
+}
+
 
 inline Value allocReducedDoubleUninit(const Value &x, keel::i32 d, keel::Allocator *mr)
 {
@@ -367,56 +459,6 @@ Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr)
             for (keel::usize i = 0; i < n; ++i) acc += slice[i];
             return acc / keel::as<keel::f64>(n);
         }, mr);
-}
-
-// ── max/min with index ───────────────────────────────────────────────
-//
-// Per reference engine semantics, min/max preserve the input element type
-// (default 'native' mode). The value array is T-typed; the index
-// array is always DOUBLE. COMPLEX inputs are rejected (no order
-// defined on complex). Dispatch over ValueType picks the right T
-// instantiation for DOUBLE, SINGLE, INT8..INT64, UINT8..UINT64,
-// LOGICAL (storage = uint8) and CHAR (storage = char).
-
-
-keel::Tuple<Value, Value> max(const Value &x, keel::Allocator *mr)
-{
-    return dispatchMinMaxAll<true>(x, [](auto v, auto best) { return v > best; }, mr, "max");
-}
-
-keel::Tuple<Value, Value> min(const Value &x, keel::Allocator *mr)
-{
-    return dispatchMinMaxAll<false>(x, [](auto v, auto best) { return v < best; }, mr, "min");
-}
-
-keel::Tuple<Value, Value> max(const Value &x, keel::i32 dim, keel::Allocator *mr)
-{
-    if (dim <= 0) return max(x, mr);
-    const keel::i32 d = numkit::ops::resolveDim(x, dim, "max");
-    return dispatchMinMaxAlongDim<true>(x, d, [](auto v, auto best) { return v > best; }, mr, "max");
-}
-
-keel::Tuple<Value, Value> maxOmitNan(const Value &x, keel::i32 dim, keel::Allocator *mr)
-{
-    if (dim <= 0)
-        return dispatchMinMaxNanAll<true>(x, [](auto v, auto best) { return v > best; }, mr, "max");
-    const keel::i32 d = numkit::ops::resolveDim(x, dim, "max");
-    return dispatchMinMaxNanAlongDim<true>(x, d, [](auto v, auto best) { return v > best; }, mr, "max");
-}
-
-keel::Tuple<Value, Value> minOmitNan(const Value &x, keel::i32 dim, keel::Allocator *mr)
-{
-    if (dim <= 0)
-        return dispatchMinMaxNanAll<false>(x, [](auto v, auto best) { return v < best; }, mr, "min");
-    const keel::i32 d = numkit::ops::resolveDim(x, dim, "min");
-    return dispatchMinMaxNanAlongDim<false>(x, d, [](auto v, auto best) { return v < best; }, mr, "min");
-}
-
-keel::Tuple<Value, Value> min(const Value &x, keel::i32 dim, keel::Allocator *mr)
-{
-    if (dim <= 0) return min(x, mr);
-    const keel::i32 d = numkit::ops::resolveDim(x, dim, "min");
-    return dispatchMinMaxAlongDim<false>(x, d, [](auto v, auto best) { return v < best; }, mr, "min");
 }
 
 // Elementwise complex binary min/max, shared by max/min and their omitnan
