@@ -46,9 +46,11 @@ Value isprime(const Value &x, keel::Allocator *mr)
     auto out = createLike(x, ValueType::LOGICAL, mr);
     keel::u8 *dst = out.logicalDataMut();
     const keel::usize N = x.numel();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     for (keel::usize i = 0; i < N; ++i) {
         keel::u64 u = 0;
-        dst[i] = (isExactNonnegInt(x.elemAsDouble(i), u) && stem::specfun::is_prime_u64(u)) ? 1 : 0;
+        dst[i] = (isExactNonnegInt(xv[i], u) && stem::specfun::is_prime_u64(u)) ? 1 : 0;
     }
     return out;
 }
@@ -123,8 +125,10 @@ Value factorial(const Value &n, keel::Allocator *mr)
     auto out = createLike(n, ValueType::DOUBLE, mr);
     keel::f64 *dst = out.doubleDataMut();
     const keel::usize N = n.numel();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> nv = n.viewDouble(scratch);
     for (keel::usize i = 0; i < N; ++i)
-        dst[i] = factorialDouble(n.elemAsDouble(i), "factorial");
+        dst[i] = factorialDouble(nv[i], "factorial");
     return out;
 }
 
@@ -144,7 +148,7 @@ Value nchoosek(keel::f64 n, keel::f64 k, keel::Allocator *mr)
 }
 
 // nchoosek(v, k) where v is a vector: all k-combinations of the elements of v,
-// one per ROW, in lexicographic order of element indices (MATLAB R2025b):
+// one per ROW, in lexicographic order of element indices (reference engine R2025b):
 // nchoosek([1 2 3 4],2) = [1 2;1 3;1 4;2 3;2 4;3 4]. k==0 -> 1x0; k==numel ->
 // a single row of all elements. Result is DOUBLE (numeric input flattened).
 Value nchoosekCombinations(const Value &v, keel::f64 kd, keel::Allocator *mr)
@@ -212,6 +216,7 @@ Value colperm(const Value &s, keel::Allocator *mr)
     auto counts = keel::Array<ColCount>(scratch.allocator());
     counts.reserve(cols);
 
+    const keel::ArrayRef<keel::f64> sv = (s.type() == ValueType::COMPLEX) ? keel::ArrayRef<keel::f64>{} : s.viewDouble(scratch);
     for (keel::usize c = 0; c < cols; ++c) {
         keel::usize nonzeros = 0;
         for (keel::usize r = 0; r < rows; ++r) {
@@ -220,7 +225,7 @@ Value colperm(const Value &s, keel::Allocator *mr)
                 const auto val = s.complexData()[idx];
                 if (val.real() != 0.0 || val.imag() != 0.0) ++nonzeros;
             } else {
-                if (s.elemAsDouble(idx) != 0.0) ++nonzeros;
+                if (sv[idx] != 0.0) ++nonzeros;
             }
         }
         counts.push_back({ c + 1, nonzeros });

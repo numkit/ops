@@ -66,10 +66,21 @@ Value logical(const Value &x, keel::Allocator *mr)
         keel::vmath::nonzero_to_u8<keel::f64>(x.doubleData(), r.logicalDataMut(), n);
     } else if (x.type() == ValueType::SINGLE) {
         keel::vmath::nonzero_to_u8<keel::f32>(x.singleData(), r.logicalDataMut(), n);
+    } else if (x.isComplex()) {
+        const keel::c64 *cd = x.complexData();
+        keel::u8 *dst = r.logicalDataMut();
+        for (keel::usize i = 0u; i < n; ++i) {
+            if (cd[i].imag() != 0.0)
+                throw Error("Complex values cannot be converted to logicals",
+                            0, 0, "logical", "", "numkit:logical:complex");
+            dst[i] = cd[i].real() != 0.0 ? 1u : 0u;
+        }
     } else {
+        keel::ArenaTemp scratch = keel::get_scratch(p);
+        const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
         keel::u8 *dst = r.logicalDataMut();
         for (keel::usize i = 0u; i < n; ++i)
-            dst[i] = x.elemAsDouble(i) != 0 ? 1u : 0u;
+            dst[i] = xv[i] != 0.0 ? 1u : 0u;
     }
     return r;
 }
@@ -90,7 +101,7 @@ Value isinteger(const Value &x, keel::Allocator *mr) { return Value::logicalScal
 Value isfloat(const Value &x, keel::Allocator *mr)   { return Value::logicalScalar(isFloatType(x.type()), mr); }
 Value issingle(const Value &x, keel::Allocator *mr)  { return Value::logicalScalar(x.type() == ValueType::SINGLE || x.isSingleComplex(), mr); }
 // nk has no sparse-matrix storage class -- issparse always returns
-// false for any input. Matches MATLAB on dense inputs (which is all
+// false for any input. Matches reference engine on dense inputs (which is all
 // nk can produce). Covers the FAIL row in PROGRESS for issparse.
 Value issparse(const Value & /*x*/, keel::Allocator *mr) { return Value::logicalScalar(false, mr); }
 
@@ -157,6 +168,11 @@ Value isfinite(const Value &x, keel::Allocator *mr)
 // ── missing-value predicates ─────────────────────────────────────────
 
 
+Value ismissing(const Value &x, keel::Allocator *mr)
+{
+    return ismissing(x, Value(), mr);
+}
+
 Value ismissing(const Value &x, const Value &indicator,
                 keel::Allocator *mr)
 {
@@ -173,8 +189,9 @@ Value ismissing(const Value &x, const Value &indicator,
     keel::Array<keel::f64> ind_vals(scratch.allocator());
     if (have_ind) {
         ind_vals.reserve(indicator.numel());
-        for (keel::usize k = 0; k < indicator.numel(); ++k)
-            ind_vals.push_back(indicator.elemAsDouble(k));
+        const keel::ArrayRef<keel::f64> iv = indicator.viewDouble(scratch);
+        for (keel::f64 v : iv)
+            ind_vals.push_back(v);
     }
     const bool float_class = typeHasMissing(x.type());
 
@@ -193,7 +210,7 @@ Value ismissing(const Value &x, const Value &indicator,
     }
 
     // With indicator: ONLY values listed in `indicator` are missing
-    // (NaN is NOT auto-flagged when an indicator is given — MATLAB
+    // (NaN is NOT auto-flagged when an indicator is given — reference engine
     // behaviour, probed). NaN entries in the indicator itself match
     // NaN values in `x` (special-cased because NaN != NaN).
     for (keel::usize i = 0; i < n; ++i) {
@@ -270,8 +287,8 @@ Value standardizeMissing(const Value &x, const Value &indicator,
     keel::Array<keel::f64> ind_vals(scratch.allocator());
     if (!indicator.isEmpty()) {
         ind_vals.reserve(indicator.numel());
-        for (keel::usize k = 0; k < indicator.numel(); ++k) {
-            const keel::f64 v = indicator.elemAsDouble(k);
+        const keel::ArrayRef<keel::f64> iv = indicator.viewDouble(scratch);
+        for (keel::f64 v : iv) {
             if (!keel::is_nan(v)) ind_vals.push_back(v);
         }
     }
@@ -420,7 +437,7 @@ Value isuniform(const Value &x, keel::Allocator *mr)
     for (keel::usize i = 0; i < n; ++i)
         if (!keel::is_finite(p[i])) return Value::logicalScalar(false, mr);
     const keel::f64 step = p[1] - p[0];
-    // Tolerance: 4 * eps(max-magnitude in vector or step), follows MATLAB
+    // Tolerance: 4 * eps(max-magnitude in vector or step), follows reference engine
     // isuniform's "approximately uniform" semantics.
     keel::f64 scale = keel::abs(step);
     for (keel::usize i = 0; i < n; ++i) scale = keel::max(scale, keel::abs(p[i]));
@@ -491,7 +508,7 @@ Value eps(keel::StringRef className, keel::Allocator *mr)
 
 Value eps(const Value &x, keel::Allocator *mr)
 {
-    if (x.isChar() || x.isString())
+    if (x.isText())
         return eps(keel::StringRef(x.toString()), mr);
     if (x.isComplex()) {
         if (x.isEmpty())
@@ -675,7 +692,7 @@ Value cast(const Value &x, keel::StringRef classname, keel::Allocator *mr)
 }
 
 
-// Map a MATLAB classname string → (ValueType, element-size-in-bytes).
+// Map a reference engine classname string → (ValueType, element-size-in-bytes).
 
 Value typecast(const Value &x, keel::StringRef classname, keel::Allocator *mr)
 {

@@ -1,5 +1,5 @@
 // toolboxes/.../reductions_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by reductions.cpp + reductions_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
@@ -37,7 +37,7 @@ Value reduce(const Value &x, Op op, keel::f64 init, keel::Allocator *mr, bool me
         return fastDouble ? x.doubleData()[i] : x.elemAsDouble(i);
     };
 
-    // MATLAB: a default reduction of the 0x0 empty [] returns the scalar
+    // reference engine: a default reduction of the 0x0 empty [] returns the scalar
     // identity, NOT a 1x0 empty: sum([])=0, prod([])=1, mean([])=NaN.
     // (Partial empties like zeros(0,3) keep their per-column shape and are
     // handled by the matrix path below.)
@@ -256,11 +256,11 @@ allocMinMaxOutputs(const Value &x, keel::i32 redDim, ValueType outType, keel::Al
             createMatrix(outShape, ValueType::DOUBLE, mr)};
 }
 
-// MATLAB: max/min of an EMPTY array returns empty and never errors. The
+// reference engine: max/min of an EMPTY array returns empty and never errors. The
 // result has the input's size with the operating dimension clamped to
 // min(size,1):  max([])=0x0, max(zeros(0,3))=0x3, max(zeros(3,0))=1x0.
 // The operating dim is the explicit dim when given (dimArg>=1), otherwise
-// the first dimension whose size != 1 (MATLAB treats a size-0 dim as
+// the first dimension whose size != 1 (reference engine treats a size-0 dim as
 // non-singleton here), defaulting to 1. Value keeps the input class; the
 // index output is an empty DOUBLE of the same shape.
 inline keel::Tuple<Value, Value>
@@ -339,7 +339,7 @@ reduceMinMaxAllT(const Value &x, Cmp cmp, ValueType outType, keel::Allocator *mr
         return keel::make_tuple(makeScalarT<T>(best, outType, mr),
                                Value::scalar(keel::as<keel::f64>(bi + 1), mr));
     }
-    // Multi-dim: reduce along first non-singleton dim (MATLAB rule).
+    // Multi-dim: reduce along first non-singleton dim (reference engine rule).
     const keel::i32 redDim = numkit::ops::firstNonSingletonDim(x);
     auto [out, outIdx] = allocMinMaxOutputs(x, redDim, outType, mr);
     keel::ArenaTemp scratch = keel::get_scratch(mr);
@@ -353,7 +353,7 @@ reduceMinMaxAlongDimT(const Value &x, keel::i32 dim, Cmp cmp, ValueType outType,
 {
     const bool typeMatch = (x.type() == outType);
     if (x.isScalar() || x.dims().isVector()) {
-        // For vectors, MATLAB ignores explicit dim and reduces all elements
+        // For vectors, reference engine ignores explicit dim and reduces all elements
         // when dim == firstNonSingleton; otherwise (dim past ndim or singleton
         // dim) it returns the input unchanged with idx = ones.
         if (dim != numkit::ops::firstNonSingletonDim(x)) {
@@ -386,9 +386,9 @@ reduceMinMaxAlongDimT(const Value &x, keel::i32 dim, Cmp cmp, ValueType outType,
     return keel::make_tuple(keel::move(out), keel::move(outIdx));
 }
 
-// COMPLEX min/max — MATLAB rule: compare by |z| (modulus) primary key,
+// COMPLEX min/max — reference engine rule: compare by |z| (modulus) primary key,
 // angle(z) (argument) secondary key for ties. Special case: when the
-// entire input has all-zero imaginary parts, MATLAB falls back to
+// entire input has all-zero imaginary parts, reference engine falls back to
 // comparing the real parts directly (so min([1 -3 2]) = -3, not the
 // element with smallest |z|).
 //
@@ -419,13 +419,13 @@ inline bool complexBetter(keel::c64 v, keel::c64 best, bool allReal)
     else                 return angV < angB;
 }
 
-// Binary (elementwise) complex min/max picker — MATLAB R2025b semantics
+// Binary (elementwise) complex min/max picker — reference engine R2025b semantics
 // (validated, bugs/math/maxmin-complex.md): compare by |z|, ties broken by
-// angle(z). NO all-real fallback here (unlike the reduction form): MATLAB's
+// angle(z). NO all-real fallback here (unlike the reduction form): reference engine's
 // binary max(complex(-3,0),1) is -3 (|−3|=3>1), so allReal is fixed false.
 // NaN: a complex value with EITHER component NaN is "missing". omitnan (the
 // max/min default) skips a missing operand (the other wins); both missing →
-// the FIRST operand (MATLAB: max(complex(NaN,2),complex(1,NaN)) = NaN+2i).
+// the FIRST operand (reference engine: max(complex(NaN,2),complex(1,NaN)) = NaN+2i).
 // includenan: a missing operand propagates and wins, first operand first.
 template <bool IsMax>
 inline keel::c64 complexMinMaxPick(keel::c64 a, keel::c64 b, bool omitNan)
@@ -586,7 +586,7 @@ dispatchMinMaxAlongDim(const Value &x, keel::i32 dim, Cmp cmp, keel::Allocator *
 // types, NaN can't occur so the regular kernel is used.
 //
 // All-NaN slice handling: the value array is set to NaN (for float/
-// complex) and the index array to 1 (matching MATLAB convention).
+// complex) and the index array to 1 (matching reference engine convention).
 
 template <typename T>
 inline bool isElemNan(T v)
@@ -982,7 +982,7 @@ dispatchMinMaxNanAlongDim(const Value &x, keel::i32 dim, Cmp cmp,
 
 // Dispatch on x.type(), instantiate reducer with right T/outType pair.
 // LOGICAL maps to T=uint8_t (storage type). CHAR maps to T=char.
-// COMPLEX uses the |z|-then-angle comparator (MATLAB rule).
+// COMPLEX uses the |z|-then-angle comparator (reference engine rule).
 template <bool IsMax, typename Cmp>
 keel::Tuple<Value, Value>
 dispatchMinMaxAll(const Value &x, Cmp cmp, keel::Allocator *mr, const char *fn)

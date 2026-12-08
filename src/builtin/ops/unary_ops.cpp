@@ -1,5 +1,6 @@
 // src/builtin/src/ops/unary_ops.cpp
 
+#include <keel/arena.h>
 #include <keel/core.h>
 #include <keel/math.h>
 #include <keel/memory.h>
@@ -103,15 +104,17 @@ Value logical_not(const Value &x, keel::Allocator *mr)
         return r;
     }
     if (x.isScalar()) {
-        keel::f64 v = x.elemAsDouble(0);
+        keel::f64 v = x.toScalar();
         if (keel::is_nan(v))
             nanErr();
         return Value::logicalScalar(v == 0.0, p);
     }
     auto r = createLike(x, ValueType::LOGICAL, p);
     keel::u8 *dst = r.logicalDataMut();
+    keel::ArenaTemp scratch = keel::get_scratch(p);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     for (keel::usize i = 0; i < x.numel(); ++i) {
-        keel::f64 v = x.elemAsDouble(i);
+        keel::f64 v = xv[i];
         if (keel::is_nan(v))
             nanErr();
         dst[i] = (v == 0.0) ? 1 : 0;
@@ -139,8 +142,18 @@ Value any(const Value &x, keel::i32 /*dim*/, keel::Allocator *mr)
         for (keel::usize i = 0; i < n; ++i) if (d[i]) return Value::logicalScalar(true, mr);
         return Value::logicalScalar(false, mr);
     }
+    if (x.isComplex()) {
+        const keel::c64 *cd = x.complexData();
+        for (keel::usize i = 0; i < n; ++i) {
+            if (cd[i].real() != 0.0 || cd[i].imag() != 0.0)
+                return Value::logicalScalar(true, mr);
+        }
+        return Value::logicalScalar(false, mr);
+    }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     for (keel::usize i = 0; i < n; ++i) {
-        if (x.elemAsDouble(i) != 0.0) return Value::logicalScalar(true, mr);
+        if (xv[i] != 0.0) return Value::logicalScalar(true, mr);
     }
     return Value::logicalScalar(false, mr);
 }
@@ -155,8 +168,18 @@ Value all(const Value &x, keel::i32 /*dim*/, keel::Allocator *mr)
         for (keel::usize i = 0; i < n; ++i) if (!d[i]) return Value::logicalScalar(false, mr);
         return Value::logicalScalar(true, mr);
     }
+    if (x.isComplex()) {
+        const keel::c64 *cd = x.complexData();
+        for (keel::usize i = 0; i < n; ++i) {
+            if (cd[i].real() == 0.0 && cd[i].imag() == 0.0)
+                return Value::logicalScalar(false, mr);
+        }
+        return Value::logicalScalar(true, mr);
+    }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     for (keel::usize i = 0; i < n; ++i) {
-        if (x.elemAsDouble(i) == 0.0) return Value::logicalScalar(false, mr);
+        if (xv[i] == 0.0) return Value::logicalScalar(false, mr);
     }
     return Value::logicalScalar(true, mr);
 }

@@ -142,9 +142,10 @@ Value topkrows_full(const Value &A, keel::usize k,
     keel::Array<keel::usize> idx(m, scratch.allocator());
     for (keel::usize i = 0; i < m; ++i) idx[i] = i;
 
-    // Use elemAsDouble for any-class input.
+    // Use viewDouble for any-class input.
+    const keel::ArrayRef<keel::f64> av = A.viewDouble(scratch);
     auto elem = [&](keel::usize r, keel::usize c) {
-        return A.elemAsDouble(r + c * m);
+        return av[r + c * m];
     };
     keel::stable_sort(idx.begin(), idx.end(),
         [&](keel::usize a, keel::usize b) {
@@ -219,7 +220,7 @@ Value toeplitz(const Value &cV, const Value &rV, keel::Allocator *mr)
 
     // COMPLEX: gather per-element so the imaginary part is preserved.
     // Two-arg form is a plain gather; the single-arg complex form is a
-    // Hermitian Toeplitz matrix (MATLAB conjugates the strictly-lower
+    // Hermitian Toeplitz matrix (reference engine conjugates the strictly-lower
     // triangle, T(i,j) = conj(c(i-j)) for i>j, c(j-i) otherwise).
     if (anyCplx) {
         keel::ArenaTemp scratch = keel::get_scratch(mr);
@@ -245,7 +246,7 @@ Value toeplitz(const Value &cV, const Value &rV, keel::Allocator *mr)
     if (single1) r.assign(c);
     else         r = valueToScratchDoubles(rV, scratch);
 
-    // T[i,j] = c[i-j] (i>=j) else r[j-i]. MATLAB silently overrides r[0]
+    // T[i,j] = c[i-j] (i>=j) else r[j-i]. reference engine silently overrides r[0]
     // with c[0] when both are given (r[0] is never read here).
     const ValueType ot = anySingle ? ValueType::SINGLE : ValueType::DOUBLE;
     auto M = Value::matrix(m, n, ot, mr);
@@ -506,7 +507,7 @@ Value hadamard(keel::usize n, keel::Allocator *mr)
 
 Value rosser(keel::Allocator *mr)
 {
-    // Hardcoded 8×8 Rosser test matrix (MATLAB R2025b: rosser()).
+    // Hardcoded 8×8 Rosser test matrix (reference engine R2025b: rosser()).
     static constexpr keel::f64 R[64] = {
          611,   196, -192,  407,   -8,  -52,  -49,   29,
          196,   899,  113, -192,  -71,  -43,   -8,  -44,
@@ -534,7 +535,7 @@ Value magic(keel::usize N, keel::Allocator *mr)
         return m;
     }
     if (N == 2) {
-        // MATLAB's magic(2) is conventional [1 3; 4 2] (not strictly magic).
+        // reference engine's magic(2) is conventional [1 3; 4 2] (not strictly magic).
         auto m = Value::matrix(2, 2, ValueType::DOUBLE, mr);
         keel::f64 *p = m.doubleDataMut();
         // column-major layout: column 0 = {1, 4}, column 1 = {3, 2}
@@ -566,7 +567,7 @@ Value magic(keel::usize N, keel::Allocator *mr)
 Value size(const Value &x, keel::Allocator *mr)
 {
     const auto &dims = x.dims();
-    // Output ndim: at least 2 (MATLAB convention — a row vector reports
+    // Output ndim: at least 2 (reference engine convention — a row vector reports
     // [1, n], not [n]). Otherwise the actual rank, including any extra
     // dims past 3.
     const keel::i32 n = keel::max(2, dims.ndim());

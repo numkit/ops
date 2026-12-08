@@ -4,7 +4,7 @@
 // Universal N-D (1D..32D) unary and implicit-expansion (broadcast) elementwise
 // combinators over `numkit::Value`, supporting zero-copy typed views,
 // uninitialized output allocation, multi-threaded execution, and optional
-// MATLAB `single` precision preservation.
+// reference engine `single` precision preservation.
 
 #include <keel/arena.h>
 #include <keel/core.h>
@@ -51,7 +51,7 @@ template <typename Fn>
     return wantSingle ? narrowDoubleToSingle(out, mr) : out;
 }
 
-/// Apply `(f64, f64) -> f64` with full N-D (1D..32D) MATLAB implicit expansion.
+/// Apply `(f64, f64) -> f64` with full N-D (1D..32D) reference engine implicit expansion.
 template <typename Fn>
 [[nodiscard]] inline Value mapBinaryBroadcastDouble(const Value &a, const Value &b, Fn fn,
                                                     keel::Allocator *mr = nullptr,
@@ -141,7 +141,7 @@ inline void computeBroadcastStrides(const Dims &inD, const Dims &outD, keel::usi
 
 } // namespace detail_transform
 
-/// Apply `(f64, f64, f64) -> f64` with full N-D (1D..32D) 3-way MATLAB implicit expansion.
+/// Apply `(f64, f64, f64) -> f64` with full N-D (1D..32D) 3-way reference engine implicit expansion.
 template <typename Fn>
 [[nodiscard]] inline Value mapTernaryBroadcastDouble(const Value &a, const Value &b, const Value &c, Fn fn,
                                                      keel::Allocator *mr = nullptr,
@@ -214,7 +214,7 @@ template <typename Fn>
     return wantSingle ? narrowDoubleToSingle(out, mr) : out;
 }
 
-/// Apply `(f64, f64, f64, f64) -> f64` with full N-D (1D..32D) 4-way MATLAB implicit expansion.
+/// Apply `(f64, f64, f64, f64) -> f64` with full N-D (1D..32D) 4-way reference engine implicit expansion.
 template <typename Fn>
 [[nodiscard]] inline Value mapQuaternaryBroadcastDouble(const Value &a, const Value &b,
                                                         const Value &c, const Value &d, Fn fn,

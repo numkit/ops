@@ -96,12 +96,14 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
         // Fractional or complex scalar exponent on square matrix A (R x R)
         const keel::c64 expC = bCplx ? b.toComplex() : keel::c64(bs, 0.0);
         const bool aCplx = a.isComplex();
+        keel::ArenaTemp diagScratch = keel::get_scratch(p);
+        const keel::ArrayRef<keel::c64> av = a.viewComplex(diagScratch);
         // Fast path for diagonal matrices (e.g. D^(-0.5))
         bool isDiag = true;
         for (keel::usize j = 0; j < R && isDiag; ++j) {
             for (keel::usize i = 0; i < R; ++i) {
                 if (i == j) continue;
-                keel::c64 v = a.elemAsComplex(i + j * R);
+                const keel::c64 v = av[i + j * R];
                 if (v.real() != 0.0 || v.imag() != 0.0) {
                     isDiag = false;
                     break;
@@ -114,7 +116,7 @@ Value power(const Value &a, const Value &b, keel::Allocator *mr)
             keel::fill(od, od + R * R, keel::c64(0.0, 0.0));
             bool anyImag = false;
             for (keel::usize i = 0; i < R; ++i) {
-                keel::c64 d = a.elemAsComplex(i + i * R);
+                const keel::c64 d = av[i + i * R];
                 keel::c64 dp = (!aCplx && !bCplx && d.real() >= 0.0)
                                  ? keel::c64(keel::pow(d.real(), bs), 0.0)
                                  : keel::pow(d, expC);
@@ -233,7 +235,7 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
                 return keel::move(r);
             };
             if (a.isComplex() && b.isScalar()) {
-                const keel::c64 sb = b.elemAsComplex(0);
+                const keel::c64 sb = b.toComplexScalar();
                 if (sb.imag() == 0.0) {
                     const keel::f64 er = sb.real();
                     if (er == 2.0)  return times(a, a, p);
@@ -251,7 +253,7 @@ Value elementPower(const Value &a, const Value &b, keel::Allocator *mr)
             }
             if (a.isScalar() && b.isComplex()) {
                 auto r = createLikeUninit(b, ValueType::COMPLEX, p);
-                const keel::c64 sa = a.elemAsComplex(0);
+                const keel::c64 sa = a.toComplexScalar();
                 keel::vmath::scalar_pow(sa, b.complexData(), r.complexDataMut(), b.numel());
                 return finishCx(keel::move(r));
             }

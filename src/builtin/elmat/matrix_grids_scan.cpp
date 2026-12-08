@@ -147,14 +147,18 @@ meshgrid(const Value &x, const Value &y, const Value &z, keel::Allocator *mr)
     keel::f64 *xd = X.doubleDataMut();
     keel::f64 *yd = Y.doubleDataMut();
     keel::f64 *zd = Z.doubleDataMut();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> yv = y.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> zv = z.viewDouble(scratch);
     for (keel::usize p = 0; p < nz; ++p) {
-        const keel::f64 zp = z.elemAsDouble(p);
+        const keel::f64 zp = zv[p];
         for (keel::usize c = 0; c < nx; ++c) {
-            const keel::f64 xc = x.elemAsDouble(c);
+            const keel::f64 xc = xv[c];
             for (keel::usize r = 0; r < ny; ++r) {
                 const keel::usize idx = r + c * ny + p * (nx * ny);
                 xd[idx] = xc;
-                yd[idx] = y.elemAsDouble(r);
+                yd[idx] = yv[r];
                 zd[idx] = zp;
             }
         }
@@ -170,10 +174,13 @@ ndgrid(const Value &x, const Value &y, keel::Allocator *mr)
     // Output shape: [nx, ny] — first arg is row dim (axes-major).
     auto X = Value::matrix(nx, ny, ValueType::DOUBLE, mr);
     auto Y = Value::matrix(nx, ny, ValueType::DOUBLE, mr);
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> yv = y.viewDouble(scratch);
     for (keel::usize r = 0; r < nx; ++r)
         for (keel::usize c = 0; c < ny; ++c) {
-            X.elem(r, c) = x.elemAsDouble(r);
-            Y.elem(r, c) = y.elemAsDouble(c);
+            X.elem(r, c) = xv[r];
+            Y.elem(r, c) = yv[c];
         }
     return keel::make_tuple(keel::move(X), keel::move(Y));
 }
@@ -185,12 +192,16 @@ ndgrid(const Value &x, const Value &y, const Value &z, keel::Allocator *mr)
     auto X = Value::matrix3d(nx, ny, nz, ValueType::DOUBLE, mr);
     auto Y = Value::matrix3d(nx, ny, nz, ValueType::DOUBLE, mr);
     auto Z = Value::matrix3d(nx, ny, nz, ValueType::DOUBLE, mr);
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> yv = y.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> zv = z.viewDouble(scratch);
     for (keel::usize p = 0; p < nz; ++p)
         for (keel::usize c = 0; c < ny; ++c)
             for (keel::usize r = 0; r < nx; ++r) {
-                X.elem(r, c, p) = x.elemAsDouble(r);
-                Y.elem(r, c, p) = y.elemAsDouble(c);
-                Z.elem(r, c, p) = z.elemAsDouble(p);
+                X.elem(r, c, p) = xv[r];
+                Y.elem(r, c, p) = yv[c];
+                Z.elem(r, c, p) = zv[p];
             }
     return keel::make_tuple(keel::move(X), keel::move(Y), keel::move(Z));
 }
@@ -207,7 +218,7 @@ Value cumsum(const Value &x, keel::Allocator *mr)
         return cumIntegerNative(x, 0, /*isProd=*/false, mr);
     if (x.type() == ValueType::COMPLEX)
         return cumComplexAlongDim(x, firstNonSingletonDim(x), /*isProd=*/false, mr);
-    // MATLAB promotes logical → double for cumsum (char/string error out and
+    // reference engine promotes logical → double for cumsum (char/string error out and
     // keep doing so via the doubleData() path below — only logical is valid).
     if (x.isLogical())
         return cumsum(toDoubleValue(x, mr), mr);
@@ -358,14 +369,14 @@ Value cummax(const Value &x, keel::i32 dim, keel::Allocator *mr)
 {
     if (x.isLogical())
         return logicalizeCumResult(cummax(toDoubleValue(x, mr), dim, mr), mr);
-    // Integer: MATLAB cummax/cummin PRESERVE the class (order statistics, so
+    // Integer: reference engine cummax/cummin PRESERVE the class (order statistics, so
     // the result is a subset of the input — the double round-trip is exact).
     if (isIntegerType(x.type()))
         return doubleToIntegerExact(cummax(toDoubleValue(x, mr), dim, mr), x.type(), mr);
     if (x.type() == ValueType::COMPLEX)
         return cumComplexMinMaxAlongDim(x, dim <= 0 ? firstNonSingletonDim(x) : dim,
                                         /*isMax=*/true, mr);
-    // NaN propagation: MATLAB cummax skips NaN if 'omitnan' is passed
+    // NaN propagation: reference engine cummax skips NaN if 'omitnan' is passed
     // and propagates otherwise. Default = 'omitnan' since R2018a; we
     // skip NaN here, treating them as identity.
     return cumScanDispatch(x, dim, numkit::builtin::cummaxScan, [](keel::f64 a, keel::f64 b) {
@@ -395,7 +406,7 @@ Value cummin(const Value &x, keel::i32 dim, keel::Allocator *mr)
 
 Value diff(const Value &x, keel::i32 n, keel::i32 dim, keel::Allocator *mr)
 {
-    // MATLAB: the difference order N must be a positive integer scalar; n == 0
+    // reference engine: the difference order N must be a positive integer scalar; n == 0
     // (identity) and negative orders are errors. The reg validates the
     // user-facing path; this guards the C++ primitive too (no internal caller
     // passes 0).
@@ -405,7 +416,7 @@ Value diff(const Value &x, keel::i32 n, keel::i32 dim, keel::Allocator *mr)
 
     const bool isInt = isIntegerType(x.type());
 
-    // Scalar: MATLAB returns 1×0 empty (class preserved for integer input).
+    // Scalar: reference engine returns 1×0 empty (class preserved for integer input).
     if (x.isScalar())
         return Value::matrix(1, 0, isInt ? x.type() : ValueType::DOUBLE, mr);
 
@@ -426,11 +437,11 @@ Value diff(const Value &x, keel::i32 n, keel::i32 dim, keel::Allocator *mr)
         return makeDiffOutput(dd, d, sliceLen, ValueType::DOUBLE, mr);
     }
 
-    // Integer types: keep the class and saturate at each pass (MATLAB).
+    // Integer types: keep the class and saturate at each pass (reference engine).
     if (isInt)
         return diffInteger(x, n, d, mr);
 
-    // Complex: difference real and imaginary parts together (MATLAB).
+    // Complex: difference real and imaginary parts together (reference engine).
     if (x.type() == ValueType::COMPLEX) {
         Value cur = copyComplexSameShape(x, mr);
         for (keel::i32 pass = 0; pass < n; ++pass) {
@@ -456,7 +467,7 @@ Value diff(const Value &x, keel::i32 n, keel::i32 dim, keel::Allocator *mr)
 
 // ── any / all moved to backends/MStdLogicalReductions_{simd,portable}.cpp
 //
-// MATLAB's any(X) returns true if ANY element is non-zero (NaN counts
+// reference engine's any(X) returns true if ANY element is non-zero (NaN counts
 // as true since NaN != 0). all(X) returns true if ALL elements are
 // non-zero. Empty: any → false, all → true (vacuously). The SIMD
 // backend scans LOGICAL bytes and DOUBLE lanes directly with early

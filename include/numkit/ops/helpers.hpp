@@ -99,7 +99,7 @@ using ops::createForDimsUninit;
 using ops::createLike;
 using ops::createLikeUninit;
 
-// abs() for an integer-typed Value: MATLAB keeps the integer class and
+// abs() for an integer-typed Value: reference engine keeps the integer class and
 // SATURATES, so abs(intmin) -> intmax (abs(int8(-128))=127 int8); unsigned
 // types are returned unchanged. Reading via elemAsDouble + clamp to the
 // type range handles every signed/unsigned width uniformly (|intmin| would
@@ -180,7 +180,7 @@ inline Value toDoubleValue(const Value &x, keel::Allocator *mr = nullptr)
 
 // Exact same-class copy of an integer-typed Value (raw typed copy, so int64
 // values above 2^53 are preserved). Used for operations that are the
-// IDENTITY on integers but keep the class (floor/ceil/round/fix in MATLAB).
+// IDENTITY on integers but keep the class (floor/ceil/round/fix in reference engine).
 // Caller guards isIntegerType().
 inline Value copyIntegerSameClass(const Value &x, keel::Allocator *mr = nullptr)
 {
@@ -219,7 +219,7 @@ inline Value emptyResultForBinary(const Value &a, const Value &b,
 }
 
 // Pick the arithmetic output type for a pair of operands using
-// MATLAB-style promotion: complex > single > integer > double.
+// reference-style promotion: complex > single > integer > double.
 // Char and logical operands promote to double.
 inline ValueType arithOutType(const Value &a, const Value &b)
 {
@@ -473,12 +473,12 @@ Value elementwiseDouble(const Value &a, const Value &b, Op op, keel::Allocator *
     return r;
 }
 
-// narrowComplex (all-real complex -> real, MATLAB) now lives in the value layer
+// narrowComplex (all-real complex -> real, reference engine) now lives in the value layer
 // (nk/value/value.hpp) so value-layer indexing/assignment can use it too.
 
 // ============================================================
 // Elementwise binary op on complex arrays. The public `elementwiseComplex`
-// narrows an all-real result to real (MATLAB complex-arithmetic semantics); the
+// narrows an all-real result to real (reference engine complex-arithmetic semantics); the
 // *Impl below does the raw complex computation.
 // ============================================================
 template<typename Op>
@@ -601,7 +601,7 @@ Value elementwiseComplexImpl(const Value &a, const Value &b, Op op,
 }
 
 // Public entry: raw complex elementwise op, then narrow an all-real result to
-// real (MATLAB). All callers (binary +,-,.*,./,.^, max/min) want this.
+// real (reference engine). All callers (binary +,-,.*,./,.^, max/min) want this.
 template<typename Op>
 Value elementwiseComplex(const Value &a, const Value &b, Op op, keel::Allocator *mr = nullptr)
 {
@@ -658,7 +658,7 @@ Value unaryDouble(const Value &a, Op op, keel::Allocator *mr = nullptr)
 
 // ============================================================
 // Elementwise unary on complex. Public name narrows an all-real result to real
-// (MATLAB: uminus/uplus/conj and unary math of an all-real complex give real).
+// (reference engine: uminus/uplus/conj and unary math of an all-real complex give real).
 // ============================================================
 template<typename Op>
 Value unaryComplexImpl(const Value &a, Op op, keel::Allocator *mr = nullptr, bool *outAnyImag = nullptr)
@@ -795,7 +795,7 @@ inline keel::Array<keel::usize> parseDimsArgsND(keel::ArrayRef<Value> args,
     return out;
 }
 
-// Strip trailing 1s past the 2nd dim (MATLAB convention: ones(3,4,1)
+// Strip trailing 1s past the 2nd dim (reference engine convention: ones(3,4,1)
 // returns a 2D matrix, not 3D). Keeps at least 2 dims so a vector stays
 // {1, n} rather than collapsing to scalar shape.
 inline void stripTrailingOnes(keel::Array<keel::usize> &dims)
@@ -804,7 +804,7 @@ inline void stripTrailingOnes(keel::Array<keel::usize> &dims)
         dims.pop_back();
 }
 
-// Map a MATLAB class-name string to a ValueType. Returns true on
+// Map a reference engine class-name string to a ValueType. Returns true on
 // recognised names (the standard numeric / logical types accepted by
 // zeros/ones/true/false/rand). Unknown names return false (caller can
 // throw or fall through to default DOUBLE).
@@ -840,7 +840,7 @@ extractTypeArg(keel::ArrayRef<Value> args, ValueType &outType)
     // 'like' form: zeros(..., 'like', X). Need at least 2 trailing args.
     if (args.size() >= 2) {
         const Value &maybeLike = args[args.size() - 2];
-        if ((maybeLike.isChar() || maybeLike.isString())
+        if (maybeLike.isText()
             && maybeLike.toString() == "like") {
             outType = args[args.size() - 1].type();
             return keel::ArrayRef<Value>(args.data(), args.size() - 2);
@@ -849,7 +849,7 @@ extractTypeArg(keel::ArrayRef<Value> args, ValueType &outType)
 
     // Trailing class-name string: zeros(M, N, ..., 'uint8').
     const Value &last = args[args.size() - 1];
-    if (last.isChar() || last.isString()) {
+    if (last.isText()) {
         ValueType t;
         if (valueTypeFromName(last.toString(), t)) {
             outType = t;
@@ -947,7 +947,7 @@ inline T saturateDiv(T a, T b)
             if (a == keel::Limits<T>::kMin && b == T(-1))
                 return keel::Limits<T>::kMax;
         }
-        // MATLAB integer division: round result
+        // reference engine integer division: round result
         keel::f64 r = keel::as<keel::f64>(a) / keel::as<keel::f64>(b);
         r = keel::round(r);
         if (r > keel::as<keel::f64>(keel::Limits<T>::kMax)) return keel::Limits<T>::kMax;
@@ -1076,7 +1076,7 @@ Value elementwiseTyped(const Value &a, const Value &b, ValueType targetType, Op 
 // ============================================================
 
 // Resolve the target integer type from a pair.
-// MATLAB rules: intN + double → intN, intN + intN → intN, intN + intM → error
+// reference engine rules: intN + double → intN, intN + intN → intN, intN + intM → error
 inline ValueType resolveIntegerPairType(const Value &a, const Value &b)
 {
     ValueType ta = a.type(), tb = b.type();

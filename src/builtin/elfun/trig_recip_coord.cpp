@@ -262,7 +262,7 @@ Value acoth(const Value &x, Value *hint, keel::Allocator *mr)
 Value asecd(const Value &x, Value *hint, keel::Allocator *mr)
 {
     if (!x.isComplex() && x.isScalar() && x.type() != ValueType::SINGLE) {
-        const keel::f64 v = x.elemAsDouble(0);
+        const keel::f64 v = x.toScalar();
         if (v > -1.0 && v < 1.0)
             return Value::complexScalar(vmath_detail::acosRealToComplex(1.0 / v) * kRad2Deg, mr);
     }
@@ -278,7 +278,7 @@ Value asecd(const Value &x, Value *hint, keel::Allocator *mr)
 Value acscd(const Value &x, Value *hint, keel::Allocator *mr)
 {
     if (!x.isComplex() && x.isScalar() && x.type() != ValueType::SINGLE) {
-        const keel::f64 v = x.elemAsDouble(0);
+        const keel::f64 v = x.toScalar();
         if (v > -1.0 && v < 1.0 && v != 0.0)
             return Value::complexScalar(vmath_detail::asinRealToComplex(1.0 / v) * kRad2Deg, mr);
     }

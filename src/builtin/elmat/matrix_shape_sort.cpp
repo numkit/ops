@@ -41,7 +41,7 @@ namespace {
 // line of every reshape entry (bugs/closed/lang/
 // reshape-size-arg-validation.md). `dimsDesc` names the requested shape
 // ("5x5") so the message carries both element counts.
-void reshape_argcheck(const Value &x, keel::ArrayRef<keel::usize> dims)
+void validateReshapeArgs(const Value &x, keel::ArrayRef<keel::usize> dims)
 {
     keel::usize newNumel = 1;
     keel::String dimsDesc;
@@ -62,7 +62,7 @@ void reshape_argcheck(const Value &x, keel::ArrayRef<keel::usize> dims)
 Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pages, keel::Allocator *mr)
 {
     const keel::usize shape[3] = {rows, cols, pages};
-    reshape_argcheck(x, keel::ArrayRef<keel::usize>(shape, pages > 0 ? 3 : 2));
+    validateReshapeArgs(x, keel::ArrayRef<keel::usize>(shape, pages > 0 ? 3 : 2));
 
     DimsArg d{rows, cols, pages};
 
@@ -99,7 +99,7 @@ Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pa
 Value reshapeND(const Value &x, keel::ArrayRef<keel::usize> dims, keel::Allocator *mr)
 {
     const keel::usize nDims = dims.size();
-    reshape_argcheck(x, dims);
+    validateReshapeArgs(x, dims);
     return x.reshapeDims(Dims(dims.data(), keel::as<keel::i32>(nDims)), mr);
 }
 
@@ -123,7 +123,7 @@ Value pagectranspose(const Value &x, keel::Allocator *mr)
 // ── sphere / cylinder / ellipsoid ───────────────────────────────────
 Surface3 sphere(keel::usize n, keel::Allocator *mr)
 {
-    // Match MATLAB's parametrisation exactly:
+    // Match reference engine's parametrisation exactly:
     //   theta = (-n:2:n)/n * pi          → linspace(-π,  π,  n+1)
     //   phi   = (-n:2:n)/n * pi/2        → linspace(-π/2, π/2, n+1)
     //   cosphi(end-points) := 0          (clamp at the poles)
@@ -235,13 +235,13 @@ Value peaks(keel::usize n, keel::Allocator *mr)
     keel::f64 *zd = Z.doubleDataMut();
 
     // x, y = linspace(-3, 3, n) on a meshgrid: X varies along columns,
-    // Y along rows (so row i → y, col j → x — matches MATLAB peaks).
+    // Y along rows (so row i → y, col j → x — matches reference engine peaks).
     const keel::f64 step = (n > 1) ? 6.0 / keel::as<keel::f64>(n - 1) : 0.0;
     for (keel::usize j = 0; j < n; ++j) {  // column index → x axis
         const keel::f64 x = (n > 1) ? -3.0 + step * keel::as<keel::f64>(j) : 0.0;
         for (keel::usize i = 0; i < n; ++i) {  // row index → y axis
             const keel::f64 y = (n > 1) ? -3.0 + step * keel::as<keel::f64>(i) : 0.0;
-            // MATLAB peaks formula (Press et al., adapted from MATLAB source).
+            // reference engine peaks formula (Press et al., adapted from reference engine source).
             const keel::f64 xm1   = 1.0 - x;
             const keel::f64 yp1   = y + 1.0;
             const keel::f64 term1 = 3.0 * xm1 * xm1
@@ -258,10 +258,10 @@ Value peaks(keel::usize n, keel::Allocator *mr)
 
 // ── pagemtimes: page-wise matrix multiply ──────────────────────────────
 //
-// MATLAB R2020b+ batched matmul. Treats axes 1-2 of each operand as the
+// reference engine R2020b+ batched matmul. Treats axes 1-2 of each operand as the
 // matrix (M×K, K×N) and axes ≥3 as a batch index. Output batch shape is
 // the NumPy broadcast of the two batch shapes. Supports DOUBLE and
-// SINGLE (mixed → SINGLE, matching MATLAB's promotion rule).
+// SINGLE (mixed → SINGLE, matching reference engine's promotion rule).
 //
 //   Z = pagemtimes(X, Y)                     // tx = ty = None
 //   Z = pagemtimes(X, "transpose", Y, "none")
@@ -279,7 +279,7 @@ Value pagemtimes(const Value &x, const Value &y, keel::Allocator *mr)
 
 Value pagemtimes(const Value &x, TranspOp tx, const Value &y, TranspOp ty, keel::Allocator *mr)
 {
-    // MATLAB type promotion: COMPLEX wins over real; SINGLE wins over
+    // reference engine type promotion: COMPLEX wins over real; SINGLE wins over
     // DOUBLE. Integer/logical/char inputs are rejected — pagemtimes
     // requires floating or complex inputs.
     auto isFloatLike = [](ValueType t) {
@@ -303,7 +303,7 @@ Value diag(const Value &x, keel::Allocator *mr)
 Value diag(const Value &x, keel::i32 k, keel::Allocator *mr)
 {
     const ValueType t = x.type();
-    // MATLAB: "Inputs must be numeric, char, or logical." Cells / strings
+    // reference engine: "Inputs must be numeric, char, or logical." Cells / strings
     // / structs / function handles are unsupported.
     if (t == ValueType::CELL || t == ValueType::STRING ||
         t == ValueType::STRUCT || t == ValueType::FUNC_HANDLE)
@@ -348,7 +348,7 @@ Value diag(const Value &x, keel::i32 k, keel::Allocator *mr)
 }
 
 // ── Sort / find ──────────────────────────────────────────────────────
-// Complex sort (MATLAB rule): order by magnitude |z| ascending; ties broken
+// Complex sort (reference engine rule): order by magnitude |z| ascending; ties broken
 // by phase angle arg(z) in (-pi, pi] ascending. A NaN component (|z| = NaN)
 // sorts LAST for ascending, FIRST for descending. 'descend' fully reverses
 // both keys. Unlike min/max there is NO all-real fast path — a COMPLEX-typed
@@ -358,7 +358,7 @@ keel::Tuple<Value, Value> sortComplex(const Value &x, keel::i32 dim, bool descen
                                      keel::Allocator *mr)
 {
     // NaN side: Auto = first for descending / last for ascending; First/Last
-    // force the side regardless of direction (MATLAB 'MissingPlacement').
+    // force the side regardless of direction (reference engine 'MissingPlacement').
     const bool nanFirst = (nanPlace == NanPlace::Auto) ? descend
                                                        : (nanPlace == NanPlace::First);
     const keel::usize R = x.dims().rows(), C = x.dims().cols();

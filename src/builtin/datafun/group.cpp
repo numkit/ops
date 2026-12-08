@@ -25,7 +25,7 @@ namespace {
 
 // Build a sorted-unique value list with a parallel "group id per
 // element" vector (1-based). Operates on numeric input via
-// elemAsDouble (CHAR / LOGICAL fall through naturally).
+// viewDouble (CHAR / LOGICAL fall through naturally).
 //
 // out_groups[i] is the group id of g[i]; out_unique is the sorted
 // unique value list (length = max(out_groups)). NaN entries get

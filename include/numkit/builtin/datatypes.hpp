@@ -9,12 +9,12 @@
 
 namespace numkit::builtin {
 
-/// @addtogroup group_datatypes
+/// @addtogroup group_ops
 /// @{
 
 
 /// @file
-/// @ingroup group_datatypes
+/// @ingroup group_ops
 /// @brief Data type construction, inspection, structures, cell arrays, and limits.
 ///
 /// Provides a clean, engine-free C++ API for type predicates, structure manipulation,
@@ -28,7 +28,7 @@ namespace numkit::builtin {
 /// @param mr Memory resource for allocations (nullptr for default).
 /// @return Logical true if field exists.
 /// @see getfield, setfield, rmfield
-Value isfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
 
 /// @brief Gets value of structure field by string name (`getfield(s, field)`).
 /// @param s Structure value.
@@ -36,7 +36,7 @@ Value isfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullp
 /// @param mr Memory resource.
 /// @return Value contained in structure field.
 /// @see isfield, setfield, rmfield
-Value getfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value getfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
 
 /// @brief Sets value of structure field by string name (`setfield(s, field, val)`).
 /// @param s Structure value.
@@ -45,86 +45,92 @@ Value getfield(const Value &s, keel::StringRef field, keel::Allocator *mr = null
 /// @param mr Memory resource.
 /// @return Updated structure value.
 /// @see getfield, isfield, rmfield
-Value setfield(const Value &s, keel::StringRef field, const Value &val, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value setfield(const Value &s, keel::StringRef field, const Value &val, keel::Allocator *mr = nullptr);
 
 /// @brief Removes field from structure by string name (`rmfield(s, field)`).
 /// @param s Structure value.
 /// @param field Field name string to remove.
 /// @param mr Memory resource.
 /// @return Structure with field removed.
-Value rmfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value rmfield(const Value &s, keel::StringRef field, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to double-precision floating point (`double(x)`).
 /// @param x Input array or scalar.
 /// @param mr Memory resource.
 /// @return Double-precision array.
-Value toDouble(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value toDouble(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to single-precision floating point (`single(x)`).
 /// @param x Input array or scalar.
 /// @param mr Memory resource.
 /// @return Single-precision array.
-Value single(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value single(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 8-bit signed integer (`int8(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 8-bit signed integer array.
-Value int8(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value int8(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 16-bit signed integer (`int16(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 16-bit signed integer array.
-Value int16(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value int16(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 32-bit signed integer (`int32(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 32-bit signed integer array.
-Value int32(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value int32(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 64-bit signed integer (`int64(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 64-bit signed integer array.
-Value int64(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value int64(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 8-bit unsigned integer (`uint8(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 8-bit unsigned integer array.
-Value uint8(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uint8(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 16-bit unsigned integer (`uint16(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 16-bit unsigned integer array.
-Value uint16(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uint16(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 32-bit unsigned integer (`uint32(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 32-bit unsigned integer array.
-Value uint32(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uint32(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to 64-bit unsigned integer (`uint64(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return 64-bit unsigned integer array.
-Value uint64(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uint64(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input array to logical boolean array (`logical(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical array where nonzero elements become true.
-Value logical(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value logical(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input value to character array (`char(x)`).
-Value toChar(const Value &x, keel::Allocator *mr = nullptr);
+/// @param x Input value.
+/// @param mr Memory resource.
+/// @return Character array.
+[[nodiscard]] Value toChar(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Converts input value to string array (`string(x)`).
-Value toString(const Value &x, keel::Allocator *mr = nullptr);
+/// @param x Input value.
+/// @param mr Memory resource.
+/// @return String array.
+[[nodiscard]] Value toString(const Value &x, keel::Allocator *mr = nullptr);
 
 // ── Type Predicates & Introspection ─────────────────────────────────────────
 
@@ -133,149 +139,149 @@ Value toString(const Value &x, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isstruct, isnumeric
-Value iscell(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value iscell(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a structure (`isstruct(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see iscell, isfield
-Value isstruct(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isstruct(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is numeric (double, single, integer) (`isnumeric(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isfloat, isinteger
-Value isnumeric(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isnumeric(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a floating-point type (single or double) (`isfloat(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isnumeric, isinteger
-Value isfloat(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isfloat(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is an integer class (`isinteger(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isfloat, isnumeric
-Value isinteger(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isinteger(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is logical type (`islogical(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value islogical(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value islogical(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is character array (`ischar(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isstring
-Value ischar(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ischar(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is string array (`isstring(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see ischar
-Value isstring(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isstring(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests array elements for NaN (`isnan(v)`).
 /// @param v Input array.
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `v`.
 /// @see isinf, isfinite
-Value isnan(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isnan(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests array elements for Infinity (`isinf(v)`).
 /// @param v Input array.
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `v`.
 /// @see isnan, isfinite
-Value isinf(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isinf(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests array elements for finiteness (`isfinite(v)`).
 /// @param v Input array.
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `v`.
 /// @see isnan, isinf
-Value isfinite(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isfinite(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if array is empty (any dimension is 0) (`isempty(v)`).
 /// @param v Input array.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value isempty(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isempty(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a 1x1 scalar (`isscalar(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isvector, ismatrix
-Value isscalar(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isscalar(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a 1-D vector (1xN or Nx1) (`isvector(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isrow, iscolumn, isscalar
-Value isvector(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isvector(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a 1xN row vector (`isrow(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see iscolumn, isvector
-Value isrow(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isrow(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is an Nx1 column vector (`iscolumn(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isrow, isvector
-Value iscolumn(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value iscolumn(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a 2-D matrix (`ismatrix(v)`).
 /// @param v Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
 /// @see isvector, isscalar
-Value ismatrix(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ismatrix(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is single-precision floating point (`issingle(x)`).
 /// @param x Input array or value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value issingle(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issingle(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if input is a sparse array (`issparse(x)`).
 /// @param x Input value.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value issparse(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issparse(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Finds missing entries in array using default standard missing indicators (`ismissing(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical array where true indicates missing values (NaN, NaT, missing string/cell).
-Value ismissing(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ismissing(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Finds missing entries in array matching user-specified indicators (`ismissing(x, indicator)`).
 /// @param x Input array.
 /// @param indicator Value or cell array of values treated as missing indicators.
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `x`.
-Value ismissing(const Value &x, const Value &indicator, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ismissing(const Value &x, const Value &indicator, keel::Allocator *mr = nullptr);
 
 /// @brief Determines if array elements are sorted in ascending or descending order (`issorted(x, mode)`).
 /// @param x Input array.
 /// @param mode Sorting direction (e.g. `'ascend'`, `'descend'`).
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value issorted(const Value &x, const Value &mode = Value::Empty, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issorted(const Value &x, const Value &mode = Value::Empty, keel::Allocator *mr = nullptr);
 
 /// @brief Determines if arrays are strictly identical in type, shape, and values (`isequal(a, b)`).
 /// @param a First value.
@@ -283,7 +289,7 @@ Value issorted(const Value &x, const Value &mode = Value::Empty, keel::Allocator
 /// @param mr Memory resource.
 /// @return Logical scalar (NaNs are treated as not equal).
 /// @see isequaln
-Value isequal(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isequal(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Determines if arrays are equal, treating NaNs as equal (`isequaln(a, b)`).
 /// @param a First value.
@@ -291,7 +297,7 @@ Value isequal(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Logical scalar (NaNs in matching positions are treated as equal).
 /// @see isequal
-Value isequaln(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isequaln(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 // ── Type Conversion & Limits ────────────────────────────────────────────────
 
@@ -300,141 +306,141 @@ Value isequaln(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 /// @param targetType Target class name (e.g. `'double'`, `'single'`, `'int32'`, `'uint8'`, `'logical'`).
 /// @param mr Memory resource.
 /// @return Casted array.
-Value cast(const Value &v, keel::StringRef targetType, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cast(const Value &v, keel::StringRef targetType, keel::Allocator *mr = nullptr);
 
 /// @brief Replaces specified indicator values with standard missing values (`standardizeMissing(x, indicator)`).
 /// @param x Input array.
 /// @param indicator Value or array of values to convert into standard missing representation.
 /// @param mr Memory resource.
 /// @return Array with values replaced by NaNs / empty strings.
-Value standardizeMissing(const Value &x, const Value &indicator, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value standardizeMissing(const Value &x, const Value &indicator, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if array contains any missing entries (`anymissing(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical true if any element is missing.
-Value anymissing(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value anymissing(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if array has uniform element spacing (`isuniform(x)`).
 /// @param x Input vector.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value isuniform(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value isuniform(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Returns the class name of an object or array (`class(x)`).
 /// @param x Input value.
 /// @param mr Memory resource.
 /// @return String representing datatype class name.
-Value classOf(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value classOf(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Swaps byte order of array elements between little-endian and big-endian (`swapbytes(x)`).
 /// @param x Input integer or floating-point array.
 /// @param mr Memory resource.
 /// @return Array with reversed byte order per element.
-Value swapbytes(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value swapbytes(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Reinterprets binary data between datatypes without changing underlying bytes (`typecast(x, datatype)`).
 /// @param x Input numeric array.
 /// @param datatype Target data type name.
 /// @param mr Memory resource.
 /// @return Typecasted array.
-Value typecast(const Value &x, keel::StringRef datatype, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value typecast(const Value &x, keel::StringRef datatype, keel::Allocator *mr = nullptr);
 
 /// @brief True if all elements are finite numbers (`allfinite(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value allfinite(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value allfinite(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief True if any array element is NaN (`anynan(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value anynan(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value anynan(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Distance from 1.0 to the next larger double precision number (`eps`).
 /// @param mr Memory resource.
 /// @return Scalar floating-point relative accuracy `2^-52`.
 /// @see realmin, realmax
-Value eps(keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eps(keel::Allocator *mr = nullptr);
 
 /// @brief Floating-point relative accuracy for a named class (`eps(className)`).
 /// @param className Floating-point class name (`"double"` or `"single"`).
 /// @param mr Memory resource.
 /// @return Scalar floating-point relative accuracy.
 /// @throws numkit::Error `numkit:eps:invalidClassName` if \p className is neither `"double"` nor `"single"`.
-Value eps(keel::StringRef className, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eps(keel::StringRef className, keel::Allocator *mr = nullptr);
 
 /// @brief Positive distance from `|x|` to the next larger floating-point number of the same class (`eps(x)`).
 /// @param x Floating-point scalar/array (`double`, `single`, or `complex`) or class name (`"double"`/`"single"`).
 /// @param mr Memory resource.
 /// @return Elementwise ULP spacing preserving floating-point precision (`single` vs `double`).
 /// @throws numkit::Error `numkit:eps:invalidClassName` on unsupported input class.
-Value eps(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eps(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Smallest positive normalized floating-point number (`realmin(className)`).
 /// @param className Floating-point class name (`"double"` or `"single"`).
 /// @param mr Memory resource.
 /// @return Smallest positive normalized float.
 /// @see realmax, eps
-Value realmin(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value realmin(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
 
 /// @brief Smallest positive normalized floating-point number (`realmin(t)`).
 /// @param t Type name value.
 /// @param mr Memory resource.
 /// @return Smallest positive float.
-Value realmin(const Value &t, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value realmin(const Value &t, keel::Allocator *mr = nullptr);
 
 /// @brief Largest finite floating-point number (`realmax(className)`).
 /// @param className Floating-point class name (`"double"` or `"single"`).
 /// @param mr Memory resource.
 /// @return Largest finite float.
 /// @see realmin, intmax
-Value realmax(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value realmax(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
 
 /// @brief Largest finite floating-point number (`realmax(t)`).
 /// @param t Type name value.
 /// @param mr Memory resource.
 /// @return Largest finite float.
-Value realmax(const Value &t, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value realmax(const Value &t, keel::Allocator *mr = nullptr);
 
 /// @brief Smallest integer value for specified integer class (`intmin(className)`).
 /// @param className Integer class name (e.g. `"int8"`, `"int16"`, `"int32"`, `"int64"`, `"uint8"`, `"uint16"`, `"uint32"`, `"uint64"`).
 /// @param mr Memory resource.
 /// @return Smallest integer value.
 /// @see intmax
-Value intmin(keel::StringRef className = "int32", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value intmin(keel::StringRef className = "int32", keel::Allocator *mr = nullptr);
 
 /// @brief Smallest integer value for specified integer class value (`intmin(t)`).
 /// @param t Integer class value.
 /// @param mr Memory resource.
 /// @return Smallest integer value.
-Value intmin(const Value &t, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value intmin(const Value &t, keel::Allocator *mr = nullptr);
 
 /// @brief Largest integer value for specified integer class (`intmax(className)`).
 /// @param className Integer class name.
 /// @param mr Memory resource.
 /// @return Largest integer value.
 /// @see intmin
-Value intmax(keel::StringRef className = "int32", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value intmax(keel::StringRef className = "int32", keel::Allocator *mr = nullptr);
 
 /// @brief Largest integer value for specified integer class value (`intmax(t)`).
 /// @param t Integer class value.
 /// @param mr Memory resource.
 /// @return Largest integer value.
-Value intmax(const Value &t, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value intmax(const Value &t, keel::Allocator *mr = nullptr);
 
 /// @brief Largest consecutive integer accurately representable in floating-point format (`flintmax(className)`).
 /// @param className Floating-point class name (`"double"` for `2^53`, `"single"` for `2^24`).
 /// @param mr Memory resource.
 /// @return Maximum consecutive float integer.
-Value flintmax(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value flintmax(keel::StringRef className = "double", keel::Allocator *mr = nullptr);
 
 /// @brief Largest consecutive integer accurately representable in floating-point format (`flintmax(t)`).
 /// @param t Type name value.
 /// @param mr Memory resource.
 /// @return Maximum consecutive float integer.
-Value flintmax(const Value &t, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value flintmax(const Value &t, keel::Allocator *mr = nullptr);
 
 
 /// @}

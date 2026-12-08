@@ -1,5 +1,5 @@
 // toolboxes/.../types_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by types.cpp + types_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
@@ -317,7 +317,7 @@ inline bool readSortMode(const Value &m, SortMode &out)
 {
     out = SortMode::Ascend;
     if (m.isEmpty()) return true;
-    if (!m.isChar() && !m.isString()) return false;
+    if (!m.isText()) return false;
     auto s = m.toString();
     s.to_ascii_lower_in_place();
     if (s == "ascend")        { out = SortMode::Ascend;        return true; }
@@ -332,7 +332,7 @@ inline bool readSortMode(const Value &m, SortMode &out)
 inline bool runSorted(const keel::f64 *first, keel::usize n, SortMode mode)
 {
     if (n < 2) return true;
-    // NaN anywhere → not sorted (matches MATLAB issorted behaviour for
+    // NaN anywhere → not sorted (matches reference engine issorted behaviour for
     // simple ascend/descend modes).
     for (keel::usize i = 0; i < n; ++i)
         if (keel::is_nan(first[i])) return false;
@@ -366,7 +366,7 @@ namespace {
 inline keel::String readTypeName(const Value &t, const char *def)
 {
     if (t.isEmpty()) return keel::String::from(def);
-    if (!t.isChar() && !t.isString())
+    if (!t.isText())
         throw numkit::Error("numeric-limit: type argument must be a string");
     keel::String s = t.toString();
     s.to_ascii_lower_in_place();

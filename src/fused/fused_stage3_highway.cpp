@@ -2,7 +2,7 @@
 //
 // Highway dynamic-dispatch + multi-threaded kernels for Stage 3 general-purpose
 // 2D reductions, broadcast linear blends, ratio-clamp-scale, and narrowing casts.
-// Every arithmetic chain uses plain Mul/Add/Sub/Div (no FMA) and exact MATLAB
+// Every arithmetic chain uses plain Mul/Add/Sub/Div (no FMA) and exact reference engine
 // min/max/round semantics so results are bit-for-bit identical to unfused execution.
 
 #include <keel/core.h>

@@ -1,6 +1,6 @@
 // src/builtin/include/numkit/builtin/matfun.hpp
 //
-// Pure C++ Matrix functions and integer division (MATLAB parity).
+// Pure C++ Matrix functions and integer division (reference-engine parity).
 #pragma once
 
 #include <keel/memory.h>
@@ -9,12 +9,12 @@
 
 namespace numkit::builtin {
 
-/// @addtogroup group_matfun
+/// @addtogroup group_ops
 /// @{
 
 
 /// @file
-/// @ingroup group_matfun
+/// @ingroup group_ops
 /// @brief Matrix functions, integer division with rounding modes, and matrix algebra.
 ///
 /// Provides a clean, engine-free C++ API for integer division with rounding modes
@@ -36,7 +36,7 @@ namespace numkit::builtin {
 /// @return Quotient after integer division, maintaining integer type of operands.
 /// @throws std::runtime_error If neither argument is an integer class or if invalid mode is passed.
 /// @see numkit::builtin::rdivide, numkit::builtin::ldivide
-Value idivide(const Value &a, const Value &b, keel::StringRef mode = "fix", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value idivide(const Value &a, const Value &b, keel::StringRef mode = "fix", keel::Allocator *mr = nullptr);
 
 
 /// @}

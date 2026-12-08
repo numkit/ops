@@ -1,5 +1,5 @@
 // toolboxes/.../matrix_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by matrix.cpp + matrix_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
@@ -15,6 +15,7 @@
 #include <keel/vmath.h>
 #include <numkit/value/value.hpp>
 #include <numkit/ops/binary_ops.hpp>
+#include <numkit/ops/blas1.hpp>
 #include <numkit/ops/blas2.hpp>
 #include <numkit/ops/blas3.hpp>
 #include <numkit/ops/helpers.hpp>
@@ -70,7 +71,7 @@ void magicOdd(keel::f64 *p, keel::usize N)
 }
 
 // Singly-even (N ≡ 2 mod 4, N >= 6) via Strachey's method.
-// This mirrors MATLAB R2025b's magic.m verbatim:
+// This mirrors reference engine R2025b's magic.m verbatim:
 //   p = N/2;  K = (N-2)/4;
 //   M = [Q  Q+2p²; Q+3p²  Q+p²]   where Q = magic(p)
 //   For columns j in {0..K-1, N-K+1..N-1}:
@@ -111,7 +112,7 @@ void magicOdd(keel::f64 *p, keel::usize N)
         swapRowsAtCol(c);
 
     // Middle-row fix: for row mid = K (0-indexed), undo column-0 swap
-    // and apply column-K swap instead. (MATLAB: i=k+1, j=[1, i].)
+    // and apply column-K swap instead. (reference engine: i=k+1, j=[1, i].)
     const keel::usize mid = K;
     if (mid < P) {
         keel::swap(p[mid * N + 0], p[(mid + P) * N + 0]);  // undo
@@ -217,45 +218,8 @@ inline void runPageMatmulTrans(const T *xp, keel::usize lda, TranspOp tx,
                                bool serialWorker = false)
 {
     if (M == 1u && N == 1u) {
-        if (K <= 256u) {
-            T s0{}, s1{};
-            if constexpr (keel::IsSame<T, keel::c64>) {
-                const bool conjX = (tx == TranspOp::CTranspose);
-                const bool conjY = (ty == TranspOp::CTranspose);
-                keel::usize k = 0u;
-                if (!conjX && !conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += xp[k] * yp[k];
-                } else if (conjX && !conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += keel::conj(xp[k]) * yp[k]; s1 += keel::conj(xp[k + 1u]) * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += keel::conj(xp[k]) * yp[k];
-                } else if (!conjX && conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * keel::conj(yp[k]); s1 += xp[k + 1u] * keel::conj(yp[k + 1u]); }
-                    for (; k < K; ++k) s0 += xp[k] * keel::conj(yp[k]);
-                } else {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += xp[k] * yp[k];
-                    zp[0] = keel::conj(s0 + s1);
-                    return;
-                }
-            } else {
-                keel::usize k = 0u;
-                for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                for (; k < K; ++k) s0 += xp[k] * yp[k];
-            }
-            zp[0] = s0 + s1;
-            return;
-        }
-        if constexpr (keel::IsSame<T, keel::c64>) {
-            const bool conjX = (tx == TranspOp::CTranspose);
-            const bool conjY = (ty == TranspOp::CTranspose);
-            if (!conjX && !conjY)      zp[0] = keel::vmath::dot<keel::c64>(xp, yp, K);
-            else if (conjX && !conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(yp, xp, K);
-            else if (!conjX && conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(xp, yp, K);
-            else                       zp[0] = keel::conj(keel::vmath::dot<keel::c64>(xp, yp, K));
-        } else {
-            zp[0] = keel::vmath::dot<T>(xp, yp, K);
-        }
+        zp[0] = ::numkit::ops::dotMatScalar<T>(
+            xp, yp, K, tx == TranspOp::CTranspose, ty == TranspOp::CTranspose);
         return;
     }
     auto makeS = [](keel::f64 v) constexpr noexcept -> T {
@@ -535,7 +499,7 @@ Value toDoubleMatrix2D(const Value &x, const char *fn, keel::Allocator *mr)
     return r;
 }
 
-// Complex sortrows (MATLAB rule): rows are ordered lexicographically by the
+// Complex sortrows (reference engine rule): rows are ordered lexicographically by the
 // requested columns; each column compares complex entries by magnitude |z|
 // then phase angle arg(z) ascending (a negative column index sorts that
 // column descending). A NaN component sorts last. Must NOT drop the
@@ -775,7 +739,7 @@ Value collectTypedNonzeros(const Value &x, ValueType outType, Reader read, keel:
 } // namespace
 namespace {
 
-// Integer cumsum / cumprod. MATLAB keeps the integer class and accumulates
+// Integer cumsum / cumprod. reference engine keeps the integer class and accumulates
 // NATIVELY with saturation at each step — the saturated running value is
 // carried forward, so cumsum(int8([100 100 -100]))=[100 127 27] int8 and
 // cumprod(int8([5 10 10]))=[5 50 127] int8. Generic strided scan over the
@@ -814,7 +778,7 @@ void cumIntegerScanInto(const Value &x, T *dst, keel::usize strideD, keel::usize
     if (dim > 0) {
         d = numkit::ops::resolveDim(x, dim, isProd ? "cumprod" : "cumsum");
     } else {
-        d = 1;                          // first non-singleton dim (MATLAB default)
+        d = 1;                          // first non-singleton dim (reference engine default)
         for (keel::i32 k = 0; k < nd; ++k)
             if (dd.dim(k) > 1) { d = k + 1; break; }
     }
@@ -878,7 +842,7 @@ void cumIntegerScanInto(const Value &x, T *dst, keel::usize strideD, keel::usize
     return r;
 }
 
-// Running complex min/max along the 1-based dim d (MATLAB R2025b). Order rule:
+// Running complex min/max along the 1-based dim d (reference engine R2025b). Order rule:
 // compare by |z| (modulus), ties by angle(z) — the BINARY max/min comparator
 // with NO all-real fallback, so cummax(complex([-1 -3 -2])) is [-1 -3 -3] (it
 // differs from the real-input cummax). A NaN-component element is skipped
@@ -932,7 +896,7 @@ void cumIntegerScanInto(const Value &x, T *dst, keel::usize strideD, keel::usize
     return r;
 }
 
-// First non-singleton dimension (1-based), default 1 — MATLAB's default op dim.
+// First non-singleton dimension (1-based), default 1 — reference engine's default op dim.
 [[maybe_unused]] keel::i32 firstNonSingletonDim(const Value &x)
 {
     const auto &dd = x.dims();
@@ -1118,7 +1082,7 @@ Value logicalizeCumResult(const Value &d, keel::Allocator *mr)
 }
 
 // Narrow a sorted DOUBLE result (exact char code points) back to a CHAR Value
-// of the SAME shape — used by the char branch of sort_reg (MATLAB sorts char
+// of the SAME shape — used by the char branch of sort (reference engine sorts char
 // by code point, preserving the char class). Cannot reuse toChar(): it routes
 // through fromString and FLATTENS a matrix to a row. createLike preserves dims
 // (2-D / N-D); the column-major layout matches the double buffer 1:1.
@@ -1249,7 +1213,7 @@ Value copyToDouble(const Value &x, keel::Allocator *mr)
 }
 
 // One pass of an integer-typed difference along dim d, with NATIVE
-// saturation (matches MATLAB: diff(int8([-100 100]))=127 int8). Same strided
+// saturation (matches reference engine: diff(int8([-100 100]))=127 int8). Same strided
 // layout as diffOnceDouble.
 template <typename T>
 void diffOnceIntegerT(const T *src, T *dst, const Dims &srcDims, keel::i32 d)

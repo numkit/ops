@@ -554,7 +554,7 @@ Value rot90(const Value &x, keel::i32 k, keel::Allocator *mr)
 // circshift
 // ────────────────────────────────────────────────────────────────────
 //
-// MATLAB:
+// reference engine:
 //   circshift(V, k)        — vector: rotate by k (positive = right/down).
 //   circshift(M, k)        — matrix: shift along first non-singleton dim.
 //   circshift(M, [r c])    — shift rows by r, cols by c.

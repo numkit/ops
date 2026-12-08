@@ -35,8 +35,21 @@ Value toString(const Value &x, keel::Allocator *mr)
             return Value::stringScalar(fmtNum(x.toScalar()), p);
         }
         auto result = Value::stringArray(x.dims().rows(), x.dims().cols(), p);
+        if (x.isComplex()) {
+            const keel::c64 *cd = x.complexData();
+            for (keel::usize i = 0; i < x.numel(); ++i) {
+                if (cd[i].imag() != 0.0) {
+                    throw Error("Cannot convert complex with nonzero imaginary part to string",
+                                0, 0, "string", "", "numkit:string:complexImag");
+                }
+                result.stringElemSet(i, fmtNum(cd[i].real()));
+            }
+            return result;
+        }
+        keel::ArenaTemp scratch = keel::get_scratch(p);
+        const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
         for (keel::usize i = 0; i < x.numel(); ++i) {
-            result.stringElemSet(i, fmtNum(x.elemAsDouble(i)));
+            result.stringElemSet(i, fmtNum(xv[i]));
         }
         return result;
     }
@@ -49,7 +62,7 @@ Value toString(const Value &x, keel::Allocator *mr)
         auto result = Value::stringArray(x.dims().rows(), x.dims().cols(), p);
         for (keel::usize i = 0; i < n; ++i) {
             const Value &el = x.cellAt(i);
-            if (el.isChar() || el.isString())
+            if (el.isText())
                 result.stringElemSet(i, el.asStringRef());
             else if (el.isNumeric() && el.isScalar()) {
                 char buf[64];
@@ -80,7 +93,7 @@ Value toChar(const Value &x, keel::Allocator *mr)
         keel::usize maxCols = 0;
         for (keel::usize i = 0; i < n; ++i) {
             const Value &el = x.cellAt(i);
-            if (!el.isChar() && !el.isString() && !el.isEmpty())
+            if (!el.isText() && !el.isEmpty())
                 throw Error("Cannot convert to char", 0, 0, "char", "", "numkit:char:unsupportedType");
             rows[i] = el.isEmpty() ? keel::StringRef{} : el.asStringRef();
             maxCols = keel::max(maxCols, rows[i].size());
@@ -186,9 +199,12 @@ Value toChar(const Value &x, keel::Allocator *mr)
                 dst[i] = (src[i] <= 0) ? '\0' : keel::as<char>(src[i] > 255 ? 255 : src[i]);
             break;
         }
-        default:
-            for (keel::usize i = 0; i < n; ++i) dst[i] = clampCodeUnit(x.elemAsDouble(i));
+        default: {
+            keel::ArenaTemp scratch = keel::get_scratch(p);
+            const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
+            for (keel::usize i = 0; i < n; ++i) dst[i] = clampCodeUnit(xv[i]);
             break;
+        }
         }
         return out;
     }

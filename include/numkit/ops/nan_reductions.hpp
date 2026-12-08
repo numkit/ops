@@ -1,6 +1,6 @@
 // ops/include/numkit/ops/nan_reductions.hpp
 //
-// MATLAB-semantics NaN-skipping reductions backed by keel::vmath.
+// reference engine-semantics NaN-skipping reductions backed by keel::vmath.
 
 #pragma once
 
@@ -37,7 +37,7 @@ inline keel::f64 nanVarianceTwoPass(const keel::f64 *p, keel::usize n, keel::i32
     if (n == 0u) return keel::kNaN;
     const auto sc = keel::vmath::nan_sum_count<keel::f64>(p, n);
     if (sc.count == 0u) return keel::kNaN;
-    // MATLAB rule: variance over a single non-NaN value is 0 for BOTH N-1 and N normalizations.
+    // reference engine rule: variance over a single non-NaN value is 0 for BOTH N-1 and N normalizations.
     if (sc.count == 1u) return 0.0;
     const keel::f64 mean  = sc.sum / keel::as<keel::f64>(sc.count);
     const keel::f64 ss    = keel::vmath::nan_sum_sq_dev<keel::f64>(p, n, mean);

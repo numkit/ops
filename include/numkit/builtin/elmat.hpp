@@ -1,6 +1,6 @@
 // src/builtin/include/numkit/builtin/elmat.hpp
 //
-// Pure C++ Elementary matrices and array manipulation functions (MATLAB parity).
+// Pure C++ Elementary matrices and array manipulation functions (reference-engine parity).
 #pragma once
 
 #include <keel/core.h>
@@ -12,13 +12,13 @@
 
 namespace numkit::builtin {
 
-/// @addtogroup group_elmat
+/// @addtogroup group_ops
 /// @{
 
 
 /// @file
-/// @ingroup group_elmat
-/// @brief Elementary matrices and array manipulation functions (MATLAB parity).
+/// @ingroup group_ops
+/// @brief Elementary matrices and array manipulation functions (reference-engine parity).
 ///
 /// Provides a clean, engine-free C++ API for generating elementary matrices,
 /// reshaping, reordering, padding, splitting, and multidimensional array manipulations.
@@ -42,7 +42,7 @@ using Meshgrid3D = keel::Tuple<Value, Value, Value>;
 /// auto Z = numkit::builtin::zeros({3, 3});
 /// @endcode
 /// @see ones, eye
-Value zeros(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value zeros(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a 2D matrix of zeros.
 /// @param rows Number of rows.
@@ -50,7 +50,7 @@ Value zeros(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBL
 /// @param dtype Data type (default: ValueType::DOUBLE).
 /// @param mr Memory resource.
 /// @return `rows x cols` matrix of zeros.
-Value zeros(keel::usize rows, keel::usize cols, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value zeros(keel::usize rows, keel::usize cols, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an array filled with ones.
 /// @param dims Dimensions of the target matrix or N-D array.
@@ -58,7 +58,7 @@ Value zeros(keel::usize rows, keel::usize cols, ValueType dtype = ValueType::DOU
 /// @param mr Memory resource.
 /// @return Array filled with ones of the requested shape and type.
 /// @see zeros, eye
-Value ones(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ones(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a 2D matrix of ones.
 /// @param rows Number of rows.
@@ -66,27 +66,27 @@ Value ones(keel::ArrayRef<keel::usize> dims, ValueType dtype = ValueType::DOUBLE
 /// @param dtype Data type (default: ValueType::DOUBLE).
 /// @param mr Memory resource.
 /// @return `rows x cols` matrix of ones.
-Value ones(keel::usize rows, keel::usize cols, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ones(keel::usize rows, keel::usize cols, ValueType dtype = ValueType::DOUBLE, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an identity matrix of size `n x n` (`eye(n)`).
 /// @param n Order of the identity matrix.
 /// @param mr Memory resource.
 /// @return `n x n` identity matrix.
-Value eye(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eye(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an identity matrix of size `m x n` (`eye(m, n)`).
 /// @param m Row count.
 /// @param n Column count.
 /// @param mr Memory resource.
 /// @return `m x n` identity matrix.
-Value eye(keel::usize m, keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eye(keel::usize m, keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an identity matrix of size `n x n` with specified data type (`eye(n, dtype)`).
 /// @param n Order of the identity matrix.
 /// @param dtype Data type (e.g. ValueType::SINGLE, ValueType::INT32).
 /// @param mr Memory resource.
 /// @return `n x n` typed identity matrix.
-Value eye(keel::usize n, ValueType dtype, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eye(keel::usize n, ValueType dtype, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an identity matrix of size `m x n` with specified data type (`eye(m, n, dtype)`).
 /// @param m Row count.
@@ -94,56 +94,56 @@ Value eye(keel::usize n, ValueType dtype, keel::Allocator *mr = nullptr);
 /// @param dtype Data type.
 /// @param mr Memory resource.
 /// @return `m x n` typed identity matrix.
-Value eye(keel::usize m, keel::usize n, ValueType dtype, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value eye(keel::usize m, keel::usize n, ValueType dtype, keel::Allocator *mr = nullptr);
 
 /// @brief Returns array dimensions as a row vector (`size(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return `1 x D` vector of dimension lengths.
-Value size(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value size(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Returns length of specified dimension (`size(x, dim)`).
 /// @param x Input array.
 /// @param dim 1-based dimension index.
 /// @param mr Memory resource.
 /// @return Dimension length scalar.
-Value size(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value size(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Length of largest array dimension (`length(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Largest dimension length.
-Value length(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value length(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Number of array elements (`numel(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Total number of elements.
-Value numel(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value numel(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Number of array dimensions (`ndims(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Dimension count (>= 2).
-Value ndims(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ndims(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Page-wise transpose of N-D array (`pagetranspose(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Array with first two dimensions transposed per page.
-Value pagetranspose(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value pagetranspose(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Page-wise complex conjugate transpose of N-D array (`pagectranspose(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Array with first two dimensions conjugate transposed per page.
-Value pagectranspose(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value pagectranspose(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Generates peaks example surface function matrix (`peaks(n)`).
 /// @param n Order of the square matrix (default: 49).
 /// @param mr Memory resource.
 /// @return `n x n` peaks matrix.
-Value peaks(keel::usize n = 49, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value peaks(keel::usize n = 49, keel::Allocator *mr = nullptr);
 
 /// @brief Generates linearly spaced vector between `a` and `b`.
 /// @param a Start point.
@@ -152,7 +152,7 @@ Value peaks(keel::usize n = 49, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Row vector of `n` evenly spaced points.
 /// @see logspace
-Value linspace(keel::f64 a, keel::f64 b, keel::usize n = 100, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value linspace(keel::f64 a, keel::f64 b, keel::usize n = 100, keel::Allocator *mr = nullptr);
 
 /// @brief Generates logarithmically spaced vector between `10^a` and `10^b`.
 /// @param a Exponent for start point (`10^a`).
@@ -161,83 +161,83 @@ Value linspace(keel::f64 a, keel::f64 b, keel::usize n = 100, keel::Allocator *m
 /// @param mr Memory resource.
 /// @return Row vector of `n` logarithmically spaced points.
 /// @see linspace
-Value logspace(keel::f64 a, keel::f64 b, keel::usize n = 50, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value logspace(keel::f64 a, keel::f64 b, keel::usize n = 50, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an n-by-n magic square.
 /// @param n Order of the magic square (n >= 3).
 /// @param mr Memory resource.
 /// @return `n x n` magic square matrix.
-Value magic(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value magic(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Hilbert matrix of order `n`.
 /// @param n Order of the Hilbert matrix.
 /// @param mr Memory resource.
 /// @return `n x n` matrix where `H(i,j) = 1 / (i + j - 1)`.
 /// @see invhilb
-Value hilb(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value hilb(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates an exact inverse Hilbert matrix of order `n`.
 /// @param n Order of the matrix (n <= 14).
 /// @param mr Memory resource.
 /// @return `n x n` integer inverse Hilbert matrix.
 /// @see hilb
-Value invhilb(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value invhilb(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Pascal matrix of order `n`.
 /// @param n Order of the matrix.
 /// @param mr Memory resource.
 /// @return `n x n` symmetric Pascal matrix.
-Value pascal(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value pascal(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Pascal matrix with form selector `k` (`pascal(n, k)`).
 /// @param n Order of the matrix.
 /// @param k Form selector (0=symmetric, 1=lower triangular, 2=upper triangular Cholesky factor).
 /// @param mr Memory resource.
 /// @return `n x n` Pascal matrix.
-Value pascal(keel::usize n, keel::i32 k, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value pascal(keel::usize n, keel::i32 k, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Toeplitz matrix.
 /// @param c First column vector.
 /// @param r First row vector (optional, defaults to `c`).
 /// @param mr Memory resource.
 /// @return Toeplitz matrix formed from `c` and `r`.
-Value toeplitz(const Value &c, const Value &r = Value(), keel::Allocator *mr = nullptr);
+[[nodiscard]] Value toeplitz(const Value &c, const Value &r = Value(), keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Vandermonde matrix.
 /// @param v Input vector of points.
 /// @param mr Memory resource.
 /// @return Vandermonde matrix whose columns are powers of `v`.
-Value vander(const Value &v, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value vander(const Value &v, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Wilkinson eigenvalue test matrix.
 /// @param n Order of the matrix (must be odd).
 /// @param mr Memory resource.
 /// @return `n x n` tridiagonal Wilkinson matrix.
-Value wilkinson(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value wilkinson(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Generates Rosser's test matrix (8x8 symmetric with exact eigenvalues).
 /// @param mr Memory resource.
 /// @return 8x8 Rosser matrix.
-Value rosser(keel::Allocator *mr = nullptr);
+[[nodiscard]] Value rosser(keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Hadamard matrix of order `n`.
 /// @param n Order of the matrix (1, 2, or a multiple of 4).
 /// @param mr Memory resource.
 /// @return `n x n` Hadamard matrix.
-Value hadamard(keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value hadamard(keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Creates a Hankel matrix.
 /// @param c First column vector.
 /// @param r Last row vector (optional, elements beyond `c` default to zero).
 /// @param mr Memory resource.
 /// @return Hankel matrix.
-Value hankel(const Value &c, const Value &r = Value(), keel::Allocator *mr = nullptr);
+[[nodiscard]] Value hankel(const Value &c, const Value &r = Value(), keel::Allocator *mr = nullptr);
 
 /// @brief Creates companion matrix of polynomial coefficients (`compan(p)`).
 /// @param p Polynomial coefficients vector.
 /// @param mr Memory resource.
 /// @return Companion matrix.
-Value compan(const Value &p, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value compan(const Value &p, keel::Allocator *mr = nullptr);
 
 /// @brief 3-D surface mesh grid coordinate triple.
 struct Surface3 {
@@ -315,7 +315,7 @@ Meshgrid3D ndgrid(const Value &x, const Value &y, const Value &z, keel::Allocato
 /// @param mr Memory resource.
 /// @return Tiled array.
 /// @see repelem, reshape
-Value repmat(const Value &x, keel::ArrayRef<keel::usize> reps, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repmat(const Value &x, keel::ArrayRef<keel::usize> reps, keel::Allocator *mr = nullptr);
 
 /// @brief 2D convenience overload for repmat.
 /// @param x Input array.
@@ -323,7 +323,7 @@ Value repmat(const Value &x, keel::ArrayRef<keel::usize> reps, keel::Allocator *
 /// @param c Column repetition factor.
 /// @param mr Memory resource.
 /// @return 2-D tiled array.
-Value repmat(const Value &x, keel::usize r, keel::usize c, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repmat(const Value &x, keel::usize r, keel::usize c, keel::Allocator *mr = nullptr);
 
 /// @brief 3D convenience overload for repmat (`repmat(x, r, c, p)`).
 /// @param x Input array.
@@ -332,7 +332,7 @@ Value repmat(const Value &x, keel::usize r, keel::usize c, keel::Allocator *mr =
 /// @param p Page repetition factor.
 /// @param mr Memory resource.
 /// @return 3-D tiled array.
-Value repmat(const Value &x, keel::usize r, keel::usize c, keel::usize p, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repmat(const Value &x, keel::usize r, keel::usize c, keel::usize p, keel::Allocator *mr = nullptr);
 
 /// @brief N-D array tiling overload for repmat.
 /// @param x Input array.
@@ -340,21 +340,21 @@ Value repmat(const Value &x, keel::usize r, keel::usize c, keel::usize p, keel::
 /// @param mr Memory resource.
 /// @return N-D tiled array.
 /// @return Tiled array.
-Value repmatND(const Value &x, keel::ArrayRef<keel::usize> tiles, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repmatND(const Value &x, keel::ArrayRef<keel::usize> tiles, keel::Allocator *mr = nullptr);
 
 /// @brief Repeats elements of an array.
 /// @param x Input array.
 /// @param reps Repetition factors per dimension.
 /// @param mr Memory resource.
 /// @return Array with repeated elements.
-Value repelem(const Value &x, keel::ArrayRef<keel::usize> reps, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repelem(const Value &x, keel::ArrayRef<keel::usize> reps, keel::Allocator *mr = nullptr);
 
 /// @brief Reshapes array to new dimensions with the same total number of elements.
 /// @param x Input array.
 /// @param newDims Target shape.
 /// @param mr Memory resource.
 /// @return Reshaped array (shares buffer COW when possible).
-Value reshape(const Value &x, keel::ArrayRef<keel::usize> newDims, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value reshape(const Value &x, keel::ArrayRef<keel::usize> newDims, keel::Allocator *mr = nullptr);
 
 /// @brief Reshapes array with explicit rows, cols, and optional pages.
 /// @param x Input array.
@@ -363,7 +363,7 @@ Value reshape(const Value &x, keel::ArrayRef<keel::usize> newDims, keel::Allocat
 /// @param pages Target page count (0 for 2-D).
 /// @param mr Memory resource.
 /// @return Reshaped array.
-Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pages = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pages = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Extracts diagonal or builds a diagonal matrix.
 /// @param x Vector or matrix.
@@ -371,65 +371,65 @@ Value reshape(const Value &x, keel::usize rows, keel::usize cols, keel::usize pa
 /// @param mr Memory resource.
 /// @return Diagonal vector or diagonal matrix.
 /// @see blkdiag
-Value diag(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value diag(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Constructs a block diagonal matrix from input matrices.
 /// @param matrices List of matrices to place on the diagonal.
 /// @param mr Memory resource.
 /// @return Block diagonal matrix.
-Value blkdiag(keel::ArrayRef<Value> matrices, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value blkdiag(keel::ArrayRef<Value> matrices, keel::Allocator *mr = nullptr);
 
 /// @brief Concatenates arrays along dimension `dim`.
 /// @param dim 1-based dimension (1=rows, 2=cols, 3=pages, etc.).
 /// @param arrays List of arrays to concatenate.
 /// @param mr Memory resource.
 /// @return Concatenated array.
-Value cat(keel::i32 dim, keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cat(keel::i32 dim, keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
 
 /// @brief Concatenates arrays horizontally (along columns, dim 2).
 /// @param arrays List of arrays.
 /// @param mr Memory resource.
 /// @return Horizontally concatenated array.
-Value horzcat(keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value horzcat(keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
 
 /// @brief Concatenates arrays vertically (along rows, dim 1).
 /// @param arrays List of arrays.
 /// @param mr Memory resource.
 /// @return Vertically concatenated array.
-Value vertcat(keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value vertcat(keel::ArrayRef<Value> arrays, keel::Allocator *mr = nullptr);
 
 /// @brief Rotates a 2D matrix by 90 degrees counterclockwise `k` times.
 /// @param x Input 2D matrix.
 /// @param k Number of 90-degree rotations (default: 1).
 /// @param mr Memory resource.
 /// @return Rotated matrix.
-Value rot90(const Value &x, keel::i32 k = 1, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value rot90(const Value &x, keel::i32 k = 1, keel::Allocator *mr = nullptr);
 
 /// @brief Flips matrix left-to-right (along columns).
 /// @param x Input 2D matrix.
 /// @param mr Memory resource.
 /// @return Flipped matrix.
-Value fliplr(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value fliplr(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Flips matrix up-to-down (along rows).
 /// @param x Input 2D matrix.
 /// @param mr Memory resource.
 /// @return Flipped matrix.
-Value flipud(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value flipud(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Reverses the order of elements along specified dimension.
 /// @param x Input array.
 /// @param dim Dimension to flip along (0 = first non-singleton dimension).
 /// @param mr Memory resource.
 /// @return Flipped array.
-Value flip(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value flip(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Circularly shifts elements of 1-D vector or along first non-singleton dimension (`circshift(x, k)`).
 /// @param x Input array.
 /// @param k Shift amount.
 /// @param mr Memory resource.
 /// @return Circularly shifted array.
-Value circshift(const Value &x, keel::i64 k, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value circshift(const Value &x, keel::i64 k, keel::Allocator *mr = nullptr);
 
 /// @brief Circularly shifts elements of 2-D matrix along rows and columns (`circshift(x, [kRow, kCol])`).
 /// @param x Input matrix.
@@ -437,28 +437,28 @@ Value circshift(const Value &x, keel::i64 k, keel::Allocator *mr = nullptr);
 /// @param kCol Column shift amount.
 /// @param mr Memory resource.
 /// @return Circularly shifted matrix.
-Value circshift(const Value &x, keel::i64 kRow, keel::i64 kCol, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value circshift(const Value &x, keel::i64 kRow, keel::i64 kCol, keel::Allocator *mr = nullptr);
 
 /// @brief Circularly shifts elements of array by shift vector (`circshift(x, shifts)`).
 /// @param x Input array.
 /// @param shifts Span of shift amounts per dimension.
 /// @param mr Memory resource.
 /// @return Circularly shifted array.
-Value circshift(const Value &x, keel::ArrayRef<keel::i64> shifts, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value circshift(const Value &x, keel::ArrayRef<keel::i64> shifts, keel::Allocator *mr = nullptr);
 
 /// @brief Circularly shifts elements of N-D array.
 /// @param x Input array.
 /// @param shifts Span of shift amounts.
 /// @param mr Memory resource.
 /// @return Circularly shifted array.
-Value circshiftND(const Value &x, keel::ArrayRef<keel::i64> shifts, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value circshiftND(const Value &x, keel::ArrayRef<keel::i64> shifts, keel::Allocator *mr = nullptr);
 
 /// @brief Repeats elements of array uniformly (`repelem(x, n)`).
 /// @param x Input array.
 /// @param n Repetition count per element.
 /// @param mr Memory resource.
 /// @return Array with repeated elements.
-Value repelem(const Value &x, keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repelem(const Value &x, keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Repeats elements along rows and columns (`repelem(x, m, n)`).
 /// @param x Input matrix.
@@ -466,14 +466,14 @@ Value repelem(const Value &x, keel::usize n, keel::Allocator *mr = nullptr);
 /// @param n Column repetition factor.
 /// @param mr Memory resource.
 /// @return Expanded matrix.
-Value repelem(const Value &x, keel::usize m, keel::usize n, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repelem(const Value &x, keel::usize m, keel::usize n, keel::Allocator *mr = nullptr);
 
 /// @brief Repeats elements with variable counts per element (`repelem(x, counts)`).
 /// @param x Input vector.
 /// @param counts Repetition counts vector.
 /// @param mr Memory resource.
 /// @return Expanded vector.
-Value repelem(const Value &x, const Value &counts, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repelem(const Value &x, const Value &counts, keel::Allocator *mr = nullptr);
 
 /// @brief Repeats elements along rows and columns with separate count vectors (`repelem(x, rCounts, cCounts)`).
 /// @param x Input matrix.
@@ -481,7 +481,7 @@ Value repelem(const Value &x, const Value &counts, keel::Allocator *mr = nullptr
 /// @param cCounts Column repeat counts vector.
 /// @param mr Memory resource.
 /// @return Expanded matrix.
-Value repelem(const Value &x, const Value &rCounts, const Value &cCounts, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value repelem(const Value &x, const Value &rCounts, const Value &cCounts, keel::Allocator *mr = nullptr);
 
 /// @brief Permutes dimensions of an N-D array (`permute(x, order)`).
 /// @param x Input array.
@@ -489,28 +489,28 @@ Value repelem(const Value &x, const Value &rCounts, const Value &cCounts, keel::
 /// @param mr Memory resource.
 /// @return Permuted array.
 /// @see ipermute
-Value permute(const Value &x, keel::ArrayRef<keel::i32> order, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value permute(const Value &x, keel::ArrayRef<keel::i32> order, keel::Allocator *mr = nullptr);
 
 /// @brief Permutes dimensions of an N-D array using size_t order vector.
 /// @param x Input array.
 /// @param order 1-based dimension indices.
 /// @param mr Memory resource.
 /// @return Permuted array.
-Value permute(const Value &x, keel::ArrayRef<keel::usize> order, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value permute(const Value &x, keel::ArrayRef<keel::usize> order, keel::Allocator *mr = nullptr);
 
 /// @brief Inverse permutes dimensions of an N-D array.
 /// @param x Input array.
 /// @param order Ordering of dimensions used in previous `permute` call.
 /// @param mr Memory resource.
 /// @return Array with dimensions restored.
-Value ipermute(const Value &x, keel::ArrayRef<keel::i32> order, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ipermute(const Value &x, keel::ArrayRef<keel::i32> order, keel::Allocator *mr = nullptr);
 
 /// @brief Inverse permutes dimensions of an N-D array using size_t order vector.
 /// @param x Input array.
 /// @param order Ordering of dimensions.
 /// @param mr Memory resource.
 /// @return Array with dimensions restored.
-Value ipermute(const Value &x, keel::ArrayRef<keel::usize> order, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ipermute(const Value &x, keel::ArrayRef<keel::usize> order, keel::Allocator *mr = nullptr);
 
 /// @brief Result of automatic dimension shift (`shiftdim(x)`).
 struct ShiftDimAuto {
@@ -524,7 +524,7 @@ struct ShiftDimAuto {
 /// @param mr Memory resource.
 /// @return Shifted array.
 /// @see shiftdimAuto, squeeze
-Value shiftdim(const Value &x, keel::i32 n = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value shiftdim(const Value &x, keel::i32 n = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Automatically shifts out leading singleton dimensions (`shiftdim(x)`).
 /// @param x Input array.
@@ -536,7 +536,7 @@ ShiftDimAuto shiftdimAuto(const Value &x, keel::Allocator *mr = nullptr);
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Squeezed array.
-Value squeeze(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value squeeze(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Returns the top `k` rows or elements of an array.
 /// @param x Input array.
@@ -544,7 +544,7 @@ Value squeeze(const Value &x, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Subarray containing top elements.
 /// @see tail
-Value head(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value head(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
 
 /// @brief Returns the bottom `k` rows or elements of an array.
 /// @param x Input array.
@@ -552,7 +552,7 @@ Value head(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Subarray containing bottom elements.
 /// @see head
-Value tail(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value tail(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
 
 /// @brief Pads data array to specified length with zeros (`paddata(x, len)`).
 /// @param x Input array.
@@ -560,7 +560,7 @@ Value tail(const Value &x, keel::usize k = 8, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Padded array.
 /// @see trimdata
-Value paddata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value paddata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
 
 /// @brief Pads data array to length along dimension (`paddata(x, len, dim, side)`).
 /// @param x Input array.
@@ -569,8 +569,16 @@ Value paddata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
 /// @param side Direction (`"left"`, `"right"`).
 /// @param mr Memory resource.
 /// @return Padded array.
-Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side = "right", keel::Allocator *mr = nullptr);
-Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side, keel::f64 fillValue, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side = "right", keel::Allocator *mr = nullptr);
+/// @brief Pads data array to length along dimension with explicit fill value (`paddata(x, len, dim, side, fillValue)`).
+/// @param x Input array.
+/// @param len Target length.
+/// @param dim Operating dimension.
+/// @param side Direction (`"left"`, `"right"`).
+/// @param fillValue Fill scalar value.
+/// @param mr Memory resource.
+/// @return Padded array.
+[[nodiscard]] Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side, keel::f64 fillValue, keel::Allocator *mr = nullptr);
 
 /// @brief Trims data array to specified length (`trimdata(x, len)`).
 /// @param x Input array.
@@ -578,7 +586,7 @@ Value paddata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef si
 /// @param mr Memory resource.
 /// @return Trimmed array.
 /// @see paddata
-Value trimdata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value trimdata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
 
 /// @brief Trims data array along dimension (`trimdata(x, len, dim, side)`).
 /// @param x Input array.
@@ -587,15 +595,23 @@ Value trimdata(const Value &x, keel::usize len, keel::Allocator *mr = nullptr);
 /// @param side Direction (`"left"`, `"right"`).
 /// @param mr Memory resource.
 /// @return Trimmed array.
-Value trimdata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side = "right", keel::Allocator *mr = nullptr);
+[[nodiscard]] Value trimdata(const Value &x, keel::usize len, keel::i32 dim, keel::StringRef side = "right", keel::Allocator *mr = nullptr);
 
 /// @brief Resizes 1-D vector to length `n` by padding or trimming (`resize(v, n)`).
 /// @param v Input vector.
 /// @param n Target length.
 /// @param mr Memory resource.
 /// @return Resized vector.
-Value resize(const Value &v, keel::usize n, keel::Allocator *mr = nullptr);
-Value resize(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::f64 fillValue = 0.0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value resize(const Value &v, keel::usize n, keel::Allocator *mr = nullptr);
+/// @brief Resizes vector along dimension with direction and fill value (`resize(v, n, dim, side, fillValue)`).
+/// @param v Input array.
+/// @param n Target length.
+/// @param dim Operating dimension.
+/// @param side Direction (`"left"`, `"right"`).
+/// @param fillValue Fill scalar value.
+/// @param mr Memory resource.
+/// @return Resized array.
+[[nodiscard]] Value resize(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::f64 fillValue = 0.0, keel::Allocator *mr = nullptr);
 
 /// @brief Converts subscript indices to linear index (`sub2ind(siz, i, j, ...)`).
 /// @param siz Array size vector.
@@ -603,7 +619,7 @@ Value resize(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side,
 /// @param mr Memory resource.
 /// @return Linear index array.
 /// @see ind2sub
-Value sub2ind(const Value &siz, keel::ArrayRef<Value> subs, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value sub2ind(const Value &siz, keel::ArrayRef<Value> subs, keel::Allocator *mr = nullptr);
 
 /// @brief Converts linear indices to subscript indices (`[I1, I2, ...] = ind2sub(siz, ind)`).
 /// @param siz Array size vector.
@@ -620,7 +636,7 @@ keel::Array<Value> ind2sub(const Value &siz, const Value &ind, keel::usize nout 
 /// @param b Second array operand.
 /// @param mr Memory resource.
 /// @return Broadcasted result array.
-Value bsxfun(keel::StringRef op, const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value bsxfun(keel::StringRef op, const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Extracts lower triangular part of a matrix.
 /// @param x Input matrix.
@@ -628,7 +644,7 @@ Value bsxfun(keel::StringRef op, const Value &a, const Value &b, keel::Allocator
 /// @param mr Memory resource.
 /// @return Lower triangular matrix.
 /// @see triu
-Value tril(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value tril(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Extracts upper triangular part of a matrix.
 /// @param x Input matrix.
@@ -636,7 +652,7 @@ Value tril(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Upper triangular matrix.
 /// @see tril
-Value triu(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value triu(const Value &x, keel::i32 k = 0, keel::Allocator *mr = nullptr);
 
 /// @brief Placement policy for NaN elements during sorting.
 enum class NanPlace {
@@ -646,7 +662,13 @@ enum class NanPlace {
 };
 
 /// @brief Sorts array elements in ascending or descending order without allocating sort indices (`B = sort(x, ...)`).
-Value sortValues(const Value &x, keel::i32 dim = 0, bool descend = false, NanPlace nanPlace = NanPlace::Auto, keel::Allocator *mr = nullptr);
+/// @param x Input array.
+/// @param dim Operating dimension (0 for first non-singleton).
+/// @param descend True for descending order.
+/// @param nanPlace NaN positioning rule.
+/// @param mr Memory resource.
+/// @return Sorted array.
+[[nodiscard]] Value sortValues(const Value &x, keel::i32 dim = 0, bool descend = false, NanPlace nanPlace = NanPlace::Auto, keel::Allocator *mr = nullptr);
 
 /// @brief Sorts array elements in ascending or descending order (`[B, I] = sort(x, dim, direction)`).
 /// @param x Input array.
@@ -686,13 +708,13 @@ keel::Tuple<Value, Value> sortrows(const Value &x, keel::ArrayRef<keel::i32> col
 /// @param descend True if checking for descending order.
 /// @param mr Memory resource.
 /// @return Logical true if array is sorted.
-Value issorted(const Value &x, keel::i32 dim = 0, bool descend = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issorted(const Value &x, keel::i32 dim = 0, bool descend = false, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if rows of 2-D matrix are sorted in ascending order (`issortedrows(x)`).
 /// @param x Input matrix.
 /// @param mr Memory resource.
 /// @return Logical true if rows are sorted.
-Value issortedrows(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issortedrows(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Tests if rows of 2-D matrix are sorted based on columns and directions (`issortedrows(x, cols, desc)`).
 /// @param x Input matrix.
@@ -700,7 +722,7 @@ Value issortedrows(const Value &x, keel::Allocator *mr = nullptr);
 /// @param desc Descending flags.
 /// @param mr Memory resource.
 /// @return Logical true if rows are sorted.
-Value issortedrows(const Value &x, keel::ArrayRef<keel::i32> cols, keel::ArrayRef<bool> desc = {}, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value issortedrows(const Value &x, keel::ArrayRef<keel::i32> cols, keel::ArrayRef<bool> desc = {}, keel::Allocator *mr = nullptr);
 
 /// @brief Finds the top `k` sorted rows of a matrix (`[B, I] = topkrows(x, k, cols, desc)`).
 /// @param x Input matrix.
@@ -716,28 +738,28 @@ keel::Tuple<Value, Value> topkrows(const Value &x, keel::usize k, keel::ArrayRef
 /// @param mr Memory resource.
 /// @return 1-based linear indices of non-zero elements.
 /// @see nnz, nonzeros
-Value find(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value find(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Number of non-zero matrix elements (`nnz(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Count of non-zero elements.
 /// @see nonzeros, find
-Value nnz(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value nnz(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Non-zero elements of matrix as column vector (`nonzeros(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Column vector of non-zero values.
 /// @see nnz, find
-Value nonzeros(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value nonzeros(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Logical exclusive OR of two arrays (`xor(a, b)`).
 /// @param a First array.
 /// @param b Second array.
 /// @param mr Memory resource.
 /// @return Logical array where true indicates either `a` or `b` is nonzero, but not both.
-Value xorOf(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value xorOf(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 
 /// @}

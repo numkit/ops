@@ -118,7 +118,7 @@ keel::Array<keel::usize> resolveOutShape(const Value &subs, const keel::usize *u
     // Auto-derive from max per column. For 1D subs, 1D output.
     keel::Array<keel::usize> shape(D, mr);
     if (N == 0) {
-        // Empty subs + no sz -> 0x0 (matches MATLAB).
+        // Empty subs + no sz -> 0x0 (matches reference engine).
         return keel::Array<keel::usize>(keel::max<keel::usize>(D, 1), 0, mr);
     }
     const keel::f64 *p = subs.doubleData();

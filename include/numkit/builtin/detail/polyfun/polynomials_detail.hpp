@@ -1,5 +1,5 @@
 // toolboxes/.../polynomials_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by polynomials.cpp + polynomials_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 

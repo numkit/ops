@@ -1,6 +1,6 @@
 // ops/callback_eval.hpp
 //
-// Thin Value<->double wrappers around a numkit::FnHandle MATLAB-style callback,
+// Thin Value<->double wrappers around a numkit::FnHandle reference-style callback,
 // so the ops iterative solver kernels (root_solve: brent/findBracket/brentMin/
 // nelderMead) can run in native double precision while the public objective
 // stays a generic `void(Span<const Value>, Span<Value>)` handle. Core-free

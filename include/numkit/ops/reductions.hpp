@@ -9,7 +9,7 @@
 //   * 3D array  (R×C×P, page = R*C stride): dim=1/2/3 reduces that axis
 //
 // Vectors and scalars: ignore the explicit dim and reduce all elements
-// (matching MATLAB's "first non-singleton" behavior for vectors).
+// (matching reference engine's "first non-singleton" behavior for vectors).
 //
 // API: applyAlongDim(x, dim, F) collects each slice into a contiguous
 // scratch buffer and calls F(scratch.data(), n, out_index) → double.
@@ -35,7 +35,7 @@
 
 namespace numkit::ops {
 
-// Return MATLAB's "first non-singleton dim" (1-based). For an all-
+// Return reference engine's "first non-singleton dim" (1-based). For an all-
 // singleton input (scalar) returns 1. Used when the user omits `dim`.
 inline keel::i32 firstNonSingletonDim(const Value &x)
 {
@@ -274,7 +274,7 @@ inline keel::Array<keel::usize> outShapeForDimND(const Value &x, keel::i32 dim,
 
 // ND apply core: walks each axis-`redAxis` slice via stride arithmetic
 // and feeds it to F. Output is dense column-major matching the
-// reduced-dim shape. Output is always DOUBLE (matches MATLAB convention
+// reduced-dim shape. Output is always DOUBLE (matches reference engine convention
 // for sum/mean/etc.); non-DOUBLE input is read via elemAsDouble so
 // integer / single / logical inputs reduce correctly.
 //
@@ -303,7 +303,7 @@ void forEachSliceND(const Value &x, keel::i32 dim, keel::f64 *dst, F &&f,
 template <typename F>
 Value applyAlongDim(const Value &x, keel::i32 dim, F &&f, keel::Allocator *mr = nullptr)
 {
-    // 2D/3D empty: collapse to 0×0 (legacy behaviour; MATLAB's
+    // 2D/3D empty: collapse to 0×0 (legacy behaviour; reference engine's
     // shape-preservation for empty 2D inputs was never wired up here).
     // ND empty (rank ≥ 4): fall through to the ND path, which produces
     // a correctly-shaped output (e.g. sum(zeros([2,0,3,2]), 2) → 2×1×3×2).

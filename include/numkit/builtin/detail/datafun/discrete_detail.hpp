@@ -1,5 +1,5 @@
 // toolboxes/.../discrete_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by discrete.cpp + discrete_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
@@ -255,7 +255,7 @@ namespace {
 namespace {
 
 // 11! = 39 916 800 rows of doubles ≈ 3.5 GB if we let n=12 through.
-// Capping at n=11 is exactly MATLAB's documented hard limit on perms.
+// Capping at n=11 is exactly reference engine's documented hard limit on perms.
 constexpr keel::i32 kPermMaxN = 11;
 
 [[maybe_unused]] keel::u64 permFactorial(keel::i32 n)

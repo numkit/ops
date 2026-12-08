@@ -92,11 +92,11 @@ void fusedAbsShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
 // matches the per-op `f(a.*x ± b)` regardless of how the array is chunked.
 // (exp/log/sin… are NOT here: Highway's polynomial differs from libm by a few
 // ULP, so they'd only match if the per-op tail-vs-SIMD split were reproduced.)
-// Sqrt's negative-input domain (where MATLAB promotes to complex) is handled by
+// Sqrt's negative-input domain (where reference engine promotes to complex) is handled by
 // the caller, which declines before invoking this kernel. Fix is hn::Trunc
 // (toward zero, exact); Round is round-half-away-from-zero computed as
 // Trunc(v + CopySign(0.5, v)) — NOT hn::Round (which is round-to-nearest-even,
-// the wrong tie rule for MATLAB) — mirroring nk's RoundLoop bit-for-bit.
+// the wrong tie rule for reference engine) — mirroring nk's RoundLoop bit-for-bit.
 enum class UnaryAffineFn { Sqrt, Floor, Ceil, Fix, Round };
 void fusedUnaryAffine(const keel::f64 *x, keel::f64 scale, keel::f64 offset,
                       UnaryAffineFn fn, keel::f64 *out, keel::usize n);
@@ -142,7 +142,7 @@ void fusedSqShiftDiv(const keel::f64 *x, keel::f64 sub, keel::f64 div,
 void fusedSqrtSumSq(const keel::f64 *x, const keel::f64 *y, keel::f64 *out, keel::usize n);
 
 // out[i] = sign(x[i]) * max(0, |x[i]| - t)   — soft-threshold / wavelet
-// shrinkage / L1 proximal. sign matches MATLAB (NaN→NaN, ±0→0, ±Inf→±1) and
+// shrinkage / L1 proximal. sign matches reference engine (NaN→NaN, ±0→0, ±Inf→±1) and
 // max(0,·) omits NaN; every step is exact/IEEE, so it is bit-identical to the
 // per-op `sign(x) .* max(0, abs(x) - t)`.
 void fusedSoftThreshold(const keel::f64 *x, keel::f64 t, keel::f64 *out, keel::usize n);
@@ -157,7 +157,7 @@ void fusedSoftThreshold(const keel::f64 *x, keel::f64 t, keel::f64 *out, keel::u
 // xtan kernel (TanVec) on lanes with |inner| < 1e6, a per-block std::tan fallback
 // otherwise (so the per-block decision lands on the same inner values as per-op).
 // Always-real (no domain guard): Exp, Expm1, Sin, Cos, Tanh, Sinh, Atan, Asinh,
-// Cosh, Tan. Complex-promoting in MATLAB — the caller declines on the offending
+// Cosh, Tan. Complex-promoting in reference engine — the caller declines on the offending
 // range (a pre-scan) and lets the per-op path produce the complex result:
 // {Log,Log2,Log10} on a negative; Log1p on < -1; Acosh on < 1; {Asin,Acos,Atanh}
 // on |·| > 1.
@@ -255,7 +255,7 @@ void fusedAbsDiffCx(const keel::c64 *x, const keel::c64 *y, keel::f64 *out, keel
 void fusedAbsDiffScalarCx(const keel::c64 *z, keel::c64 c, keel::f64 *out, keel::usize n);
 
 // complex soft-threshold: out[i] = sign(z) .* max(0, |z| - t), sign(z) = z/|z|
-// (0 at z==0) — MATLAB's complex shrinkage. t real; out complex.
+// (0 at z==0) — reference engine's complex shrinkage. t real; out complex.
 void fusedSoftThresholdCx(const keel::c64 *x, keel::f64 t, keel::c64 *out, keel::usize n);
 
 // Squared magnitude `abs(z).^2` without sqrt/hypot (preserves Inf+NaN*i -> +Inf).

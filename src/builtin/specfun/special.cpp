@@ -145,8 +145,10 @@ Value legendre(keel::i32 n, const Value &x, keel::Allocator *mr)
     const keel::usize rows = keel::as<keel::usize>(n + 1);
     auto r = Value::matrix(rows, L, ValueType::DOUBLE, mr);
     keel::f64 *dst = r.doubleDataMut();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     for (keel::usize k = 0; k < L; ++k) {
-        (void)stem::specfun::legendre(keel::as<keel::i32>(n), x.elemAsDouble(k),
+        (void)stem::specfun::legendre(keel::as<keel::i32>(n), xv[k],
                        keel::MutArrayRef<keel::f64>(dst + k * rows, rows));
     }
     return r;
@@ -294,9 +296,12 @@ Value marcumq(const Value &a_v, const Value &b_v, keel::i32 m, keel::Allocator *
     Value out = Value::matrix((Na > Nb) ? Na : Nb, 1, ValueType::DOUBLE, mr);
     if (N == 0) return out;
     keel::f64 *od = out.doubleDataMut();
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> av = a_v.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> bv = b_v.viewDouble(scratch);
     for (keel::usize i = 0; i < N; ++i) {
-        const keel::f64 a = a_v.elemAsDouble(Na > 1 ? i : 0);
-        const keel::f64 b = b_v.elemAsDouble(Nb > 1 ? i : 0);
+        const keel::f64 a = av[Na > 1 ? i : 0];
+        const keel::f64 b = bv[Nb > 1 ? i : 0];
         od[i] = stem::specfun::marcumq(a, b, keel::as<keel::i32>(m));
     }
     return out;

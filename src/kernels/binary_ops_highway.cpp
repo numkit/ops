@@ -2,7 +2,7 @@
 //
 // Real elementwise binary, broadcast, real/imag extraction, and GEMM loops
 // delegate directly to keel::vmath and keel::linalg::blas.
-// Only MATLAB-specific mixed-operand (Complex/Double/Single) + on-the-fly
+// Only reference engine-specific mixed-operand (Complex/Double/Single) + on-the-fly
 // `hasImag` auto-demotion kernels live here.
 
 #include <keel/atomic.h>

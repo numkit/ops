@@ -17,7 +17,7 @@ namespace numkit::ops {
 // Lex-compare rows `a` and `b` of a column-major DOUBLE buffer.
 // Returns -1 / 0 / +1 in standard cmp convention. NaN is treated as
 // strictly greater than any non-NaN (push to end on ascending sort) —
-// matches MATLAB sort/sortrows ordering for finite vs NaN entries.
+// matches reference engine sort/sortrows ordering for finite vs NaN entries.
 inline keel::i32 rowLexCmp(const keel::f64 *p, keel::usize cols, keel::usize rows,
                      keel::usize a, keel::usize b)
 {

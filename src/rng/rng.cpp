@@ -2,7 +2,7 @@
 // Value-producing random generators + RngContext rng() control. Every generator
 // draws from a caller-provided RngContext (the Engine owns one; engine.rng()) —
 // no process-global stream, no mutex. A session shares ONE reproducible stream
-// (MATLAB `rng(seed)`); two Engines are independent. Bit-identical with MATLAB
+// (reference engine `rng(seed)`); two Engines are independent. Bit-identical with reference engine
 // R2025b's rng()+rand()+randn()+randperm() under 'twister' and legacy v4.
 
 #include <keel/core.h>
@@ -226,7 +226,7 @@ void RngContext::restore(const Value &state)
         throw Error("rng: state struct missing .State field",
                      0, 0, "rng", "", "numkit:rng:noStateField");
     const auto &blob = state.field("State");
-    if (!blob.isChar() && !blob.isString())
+    if (!blob.isText())
         throw Error("rng: .State must be a char array",
                      0, 0, "rng", "", "numkit:rng:badState");
     deserializeState(gen_, blob.toString());
@@ -334,7 +334,7 @@ Value randi(RngContext &rng, keel::i64 imin, keel::i64 imax, keel::usize rows, k
 // ────────────────────────────────────────────────────────────────────
 // Permutations
 // ────────────────────────────────────────────────────────────────────
-// 1-arg randperm(n)    : [~, p] = sort(rand(1, n)) — matches MATLAB's 1-arg form.
+// 1-arg randperm(n)    : [~, p] = sort(rand(1, n)) — matches reference engine's 1-arg form.
 // 2-arg randperm(n, k) : inside-out / partial shuffle using nextUniform().
 
 Value randperm(RngContext &rng, keel::usize n, keel::Allocator *mr)

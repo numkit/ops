@@ -12,6 +12,7 @@
 #include <keel/string.h>
 #include <keel/vmath.h>
 #include <numkit/value/value.hpp>
+#include <numkit/ops/blas1.hpp>
 #include <numkit/ops/blas2.hpp>
 #include <numkit/ops/blas3.hpp>
 #include <numkit/ops/helpers.hpp>
@@ -311,7 +312,7 @@ inline bool applyCmp(Cmp c, keel::f64 x, keel::f64 y)
     }
     if (a.isString() || b.isString()) {
         auto toStr = [mr](const Value &v) -> keel::String {
-            if (v.isString() || v.isChar())
+            if (v.isText())
                 return v.toString(mr);
             throw Error("Comparison between string and non-string is not supported",
                          0, 0, "compare", "", "numkit:compare:stringType");
@@ -711,46 +712,8 @@ inline void runPageMatmulTrans(const T *xp, keel::usize lda, TranspOp tx,
                                bool serialWorker = false)
 {
     if (M == 1u && N == 1u) {
-        if (K <= 256u) {
-            T s0{}, s1{};
-            if constexpr (keel::IsSame<T, keel::c64>) {
-                const bool conjX = (tx == TranspOp::CTranspose);
-                const bool conjY = (ty == TranspOp::CTranspose);
-                keel::usize k = 0u;
-                if (!conjX && !conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += xp[k] * yp[k];
-                } else if (conjX && !conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += keel::conj(xp[k]) * yp[k]; s1 += keel::conj(xp[k + 1u]) * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += keel::conj(xp[k]) * yp[k];
-                } else if (!conjX && conjY) {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * keel::conj(yp[k]); s1 += xp[k + 1u] * keel::conj(yp[k + 1u]); }
-                    for (; k < K; ++k) s0 += xp[k] * keel::conj(yp[k]);
-                } else {
-                    for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                    for (; k < K; ++k) s0 += xp[k] * yp[k];
-                    zp[0] = keel::conj(s0 + s1);
-                    return;
-                }
-            } else {
-                keel::usize k = 0u;
-                for (; k + 2u <= K; k += 2u) { s0 += xp[k] * yp[k]; s1 += xp[k + 1u] * yp[k + 1u]; }
-                for (; k < K; ++k) s0 += xp[k] * yp[k];
-            }
-            zp[0] = s0 + s1;
-            return;
-        }
-        if constexpr (keel::IsSame<T, keel::c64>) {
-            const bool conjX = (tx == TranspOp::CTranspose);
-            const bool conjY = (ty == TranspOp::CTranspose);
-            // Note: keel::vmath::dot_conj(u, v) computes sum(u * conj(v)).
-            if (!conjX && !conjY)      zp[0] = keel::vmath::dot<keel::c64>(xp, yp, K);
-            else if (conjX && !conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(yp, xp, K);
-            else if (!conjX && conjY)  zp[0] = keel::vmath::dot_conj<keel::c64>(xp, yp, K);
-            else                       zp[0] = keel::conj(keel::vmath::dot<keel::c64>(xp, yp, K));
-        } else {
-            zp[0] = keel::vmath::dot<T>(xp, yp, K);
-        }
+        zp[0] = ::numkit::ops::dotMatScalar<T>(
+            xp, yp, K, tx == TranspOp::CTranspose, ty == TranspOp::CTranspose);
         return;
     }
     if (M == 1u && ty == TranspOp::None) {

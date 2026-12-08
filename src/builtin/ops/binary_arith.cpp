@@ -13,7 +13,7 @@ Value plus(const Value &a, const Value &b, keel::Allocator *mr)
     keel::Allocator *p = mr;
     if (a.isEmpty() || b.isEmpty())
         return emptyArithResult(a, b, p);
-    // MATLAB auto-coerces logical to double for arithmetic. See BUGS.md #24.
+    // reference engine auto-coerces logical to double for arithmetic. See BUGS.md #24.
     if (a.type() == ValueType::LOGICAL || b.type() == ValueType::LOGICAL)
         return plus(coerceLogicalToDouble(a, p), coerceLogicalToDouble(b, p), p);
     if (a.isComplex() || b.isComplex())
@@ -142,7 +142,7 @@ Value mtimesTransposed(const Value &a, keel::u8 transA, const Value &b, keel::u8
     if ((a.dims().is3D() || b.dims().is3D() || a.dims().ndim() > 2 || b.dims().ndim() > 2)
         && !a.isScalar() && !b.isScalar()) {
         if (transA != 0u || transB != 0u) {
-            // MATLAB: transpose/ctranspose throws its own ND error before mtimes
+            // reference engine: transpose/ctranspose throws its own ND error before mtimes
             Value ta = applyExplicitTransposeIfNeeded(a, transA, p);
             Value tb = applyExplicitTransposeIfNeeded(b, transB, p);
             return mtimesTransposed(ta, 0u, tb, 0u, p);

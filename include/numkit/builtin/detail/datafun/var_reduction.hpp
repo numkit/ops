@@ -1,6 +1,6 @@
 // include/numkit/builtin/detail/datafun/var_reduction.hpp
 //
-// MATLAB-semantics two-pass variance / row-accumulation adapters backed by
+// reference engine-semantics two-pass variance / row-accumulation adapters backed by
 // keel::vmath and keel::linalg::blas.
 
 #pragma once
@@ -30,7 +30,7 @@ inline void addInto(keel::f64 *dst, const keel::f64 *src, keel::usize n) noexcep
 inline keel::f64 varianceTwoPass(const keel::f64 *p, keel::usize n, keel::i32 normFlag) noexcept
 {
     if (n == 0u) return keel::kNaN;
-    // MATLAB rule: variance of a single observation is 0 for BOTH N-1 and N normalizations.
+    // reference engine rule: variance of a single observation is 0 for BOTH N-1 and N normalizations.
     if (n == 1u) return 0.0;
     const keel::f64 mean  = keel::vmath::sum<keel::f64>(p, n) / keel::as<keel::f64>(n);
     const keel::f64 ss    = keel::vmath::sum_sq_dev<keel::f64>(p, n, mean);

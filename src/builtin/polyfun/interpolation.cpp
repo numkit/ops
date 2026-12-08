@@ -25,7 +25,7 @@ namespace numkit::builtin {
 // ── interp1 ───────────────────────────────────────────────────────────
 Value interp1(const Value &x, const Value &y, const Value &xq, keel::StringRef method, keel::Allocator *mr)
 {
-    // Public typed entry point: MATLAB's default extrapolation policy
+    // Public typed entry point: reference engine's default extrapolation policy
     // (NaN out-of-range except for spline/pchip/makima).
     return interp1Dispatch(x, y, xq, method, Interp1Extrap::Default,
                            keel::Limits<keel::f64>::quiet_nan(), mr);
@@ -187,9 +187,8 @@ Value ppval(const Value &pp, const Value &x, keel::Allocator *mr)
     auto out = createLike(x, ValueType::DOUBLE, mr);
     const keel::usize N = x.numel();
     keel::ArenaTemp scratch = keel::get_scratch(mr);
-    keel::Array<keel::f64> xq(N, scratch.allocator());
-    for (keel::usize i = 0; i < N; ++i) xq[i] = x.elemAsDouble(i);
-    (void)stem::interp::ppval({bp, L + 1}, keel::MatRef<keel::f64>({cp, cR * order}, cR, order), xq.as_ref(),
+    const keel::ArrayRef<keel::f64> xq = x.viewDouble(scratch);
+    (void)stem::interp::ppval({bp, L + 1}, keel::MatRef<keel::f64>({cp, cR * order}, cR, order), xq,
                       {out.doubleDataMut(), N});
     return out;
 }

@@ -295,7 +295,7 @@ void permutePodCoalesced(const void *srcRaw, void *dstRaw,
 // permute / ipermute
 // ────────────────────────────────────────────────────────────────────
 //
-// Semantics (MATLAB):
+// Semantics (reference engine):
 //   B(i_1, i_2, ..., i_N) = A(i_{p_1}, i_{p_2}, ..., i_{p_N})
 // i.e. output axis k corresponds to input axis perm[k]. So the size
 // of output along axis k equals the size of input along perm[k].
@@ -399,13 +399,13 @@ Value ipermute(const Value &x, keel::ArrayRef<keel::i32> perm, keel::Allocator *
 // squeeze
 // ────────────────────────────────────────────────────────────────────
 //
-// MATLAB squeeze removes singleton dimensions but leaves scalars and
+// reference engine squeeze removes singleton dimensions but leaves scalars and
 // 2D matrices alone (it never reduces below 2D). So:
 //   1×3×4  → 3×4
 //   3×1×4  → 3×4
 //   3×4×1  → 3×4 (already effectively 2D)
 //   3×4    → 3×4 (no-op)
-//   1×3    → 1×3 (no-op, MATLAB convention)
+//   1×3    → 1×3 (no-op, reference engine convention)
 //
 // Since the underlying data is the same (column-major + page stride),
 // squeeze is essentially reshape-with-new-dims. For 1×3×4 this means
@@ -418,7 +418,7 @@ Value squeeze(const Value &x, keel::Allocator *mr)
     while (nd > 2 && dd.dim(nd - 1) == 1)
         --nd;
 
-    // 2D and below: shape preserved (MATLAB never collapses below 2D).
+    // 2D and below: shape preserved (reference engine never collapses below 2D).
     if (nd <= 2)
         return reshape(x, dd.rows(), dd.cols(), 0, mr);
 
@@ -451,7 +451,7 @@ Value catDim3(const Value *values, keel::usize count, keel::Allocator *mr)
     if (count == 0) return Value();
 
     // First non-empty input fixes (R, C); empties are tolerated and
-    // skipped (matches MATLAB).
+    // skipped (matches reference engine).
     keel::usize R = 0, C = 0;
     bool anchored = false;
     keel::usize totalPages = 0;
@@ -652,7 +652,7 @@ Value blkdiag(keel::ArrayRef<Value> values, keel::Allocator *mr)
     // (empties contribute neither size on the diagonal mismatch nor a type
     // vote). CHAR / LOGICAL / SINGLE / int / COMPLEX preserved via raw-byte
     // copy into a zero-filled output. CELL / STRING / STRUCT rejected; mixed
-    // input types deferred (MATLAB would promote — out of scope here).
+    // input types deferred (reference engine would promote — out of scope here).
     keel::usize totalRows = 0, totalCols = 0;
     ValueType t = ValueType::DOUBLE;
     bool typeSet = false;
@@ -708,7 +708,7 @@ Value blkdiag(keel::ArrayRef<Value> values, keel::Allocator *mr)
 // shiftdim(A)` drops leading singletons and reports the count.
 //
 // Cyclic semantics: n is taken mod N for n > 0 (so shiftdim(A, N) is
-// the identity, matching MATLAB).
+// the identity, matching reference engine).
 
 Value shiftdim(const Value &x, keel::i32 n, keel::Allocator *mr)
 {
@@ -749,12 +749,12 @@ ShiftDimAuto shiftdimAuto(const Value &x, keel::Allocator *mr)
     while (k < N && d.dim(k) == 1) ++k;
     if (k == 0) return { x, 0 };
     // Avoid collapsing all dims to "scalar with rank 0" — keep at least
-    // 1D worth of structure (matches MATLAB: shiftdim(ones(1,1,3))
+    // 1D worth of structure (matches reference engine: shiftdim(ones(1,1,3))
     // returns a 1×3 row, not a 0-D scalar).
     if (k == N) k = N - 1;
     if (k <= 0) return { x, 0 };
     Value y = shiftdim(x, k, mr);
-    // MATLAB-spec: the auto form ALSO strips trailing singletons (so
+    // reference engine-spec: the auto form ALSO strips trailing singletons (so
     // shiftdim(ones(1,1000,1000)) returns a 2-D 1000x1000, not a
     // 3-D 1000x1000x1). The explicit shiftdim(A, n) form does not.
     // See BUGS.md #20.

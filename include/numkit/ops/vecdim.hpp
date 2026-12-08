@@ -146,7 +146,7 @@ inline void parseDimSlot(const Value &x, const Value &a, keel::StringRef fn,
     vecdimSet.clear();
     if (a.isEmpty())
         return;
-    if (a.isChar() || a.isString()) {
+    if (a.isText()) {
         keel::String raw = a.toString();
         keel::String s = raw.clone();
         s.to_ascii_lower_in_place();

@@ -1,3 +1,4 @@
+#include <keel/arena.h>
 #include <keel/bits.h>
 #include <keel/core.h>
 #include <keel/format.h>
@@ -99,14 +100,17 @@ Value applyValueAndIndex(const Value &a, const Value &idx, ValueType targetType,
     if (a.isEmpty() || idx.isEmpty())
         return emptyResultForBinary(a, idx, targetType, mr);
 
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> av = keel::IsSame<T, keel::f64> ? a.viewDouble(scratch) : keel::ArrayRef<keel::f64>{};
+    const keel::ArrayRef<keel::f64> idxv = idx.viewDouble(scratch);
     auto readA = [&](keel::usize i) -> T {
         if constexpr (keel::IsSame<T, keel::f64>)
-            return a.elemAsDouble(i);
+            return av[i];
         else
             return static_cast<const T *>(a.rawData())[i];
     };
     auto readIdx = [&](keel::usize i) -> keel::i32 {
-        return clampIndexI32(idx.elemAsDouble(i));
+        return clampIndexI32(idxv[i]);
     };
 
     if (a.isScalar() && idx.isScalar())
@@ -155,17 +159,24 @@ template <typename T>
 void computeExtGcdOutputs(const Value &a, const Value &b, ValueType targetType,
                           keel::MutArrayRef<Value> outs, keel::Allocator *mr)
 {
-    auto readI64 = [](const Value &src, ValueType tgt, keel::usize i) -> keel::i64 {
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const bool sameT = (!keel::IsSame<T, keel::f64>);
+    const keel::ArrayRef<keel::f64> av = (sameT && a.type() == targetType) ? keel::ArrayRef<keel::f64>{} : a.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> bv = (sameT && b.type() == targetType) ? keel::ArrayRef<keel::f64>{} : b.viewDouble(scratch);
+    auto readI64 = [](const Value &src, ValueType tgt, const keel::ArrayRef<keel::f64> &dv, keel::usize i) -> keel::i64 {
         if constexpr (!keel::IsSame<T, keel::f64>) {
             if (src.type() == tgt)
                 return keel::as<keel::i64>(static_cast<const T *>(src.rawData())[i]);
+        } else {
+            (void)src;
+            (void)tgt;
         }
-        return toInt64(src.elemAsDouble(i));
+        return toInt64(dv[i]);
     };
 
     const bool wantV = outs.size() >= 3;
     if (a.isScalar() && b.isScalar()) {
-        const keel::ExtGcd r = keel::ext_gcd(readI64(a, targetType, 0), readI64(b, targetType, 0));
+        const keel::ExtGcd r = keel::ext_gcd(readI64(a, targetType, av, 0), readI64(b, targetType, bv, 0));
         outs[0] = makeTypedScalar<T>(targetType, clampSigned<T>(r.g), mr);
         outs[1] = makeTypedScalar<T>(targetType, clampSigned<T>(r.u), mr);
         if (wantV) outs[2] = makeTypedScalar<T>(targetType, clampSigned<T>(r.v), mr);
@@ -182,24 +193,24 @@ void computeExtGcdOutputs(const Value &a, const Value &b, ValueType targetType,
     Value vOut = wantV ? createForDimsUninit(outD, targetType, mr) : Value();
     T *pg = static_cast<T *>(gOut.rawDataMut());
     T *pu = static_cast<T *>(uOut.rawDataMut());
-    T *pv = wantV ? static_cast<T *>(vOut.rawDataMut()) : nullptr;
+    T *vp = wantV ? static_cast<T *>(vOut.rawDataMut()) : nullptr;
 
-    auto writeAt = [&](keel::usize outIdx, keel::i64 av, keel::i64 bv) {
-        const keel::ExtGcd r = keel::ext_gcd(av, bv);
+    auto writeAt = [&](keel::usize outIdx, keel::i64 avScalar, keel::i64 bvScalar) {
+        const keel::ExtGcd r = keel::ext_gcd(avScalar, bvScalar);
         pg[outIdx] = clampSigned<T>(r.g);
         pu[outIdx] = clampSigned<T>(r.u);
-        if (pv) pv[outIdx] = clampSigned<T>(r.v);
+        if (vp) vp[outIdx] = clampSigned<T>(r.v);
     };
 
     if (a.isScalar()) {
-        const keel::i64 av = readI64(a, targetType, 0);
-        for (keel::usize i = 0; i < b.numel(); ++i) writeAt(i, av, readI64(b, targetType, i));
+        const keel::i64 avScalar = readI64(a, targetType, av, 0);
+        for (keel::usize i = 0; i < b.numel(); ++i) writeAt(i, avScalar, readI64(b, targetType, bv, i));
     } else if (b.isScalar()) {
-        const keel::i64 bv = readI64(b, targetType, 0);
-        for (keel::usize i = 0; i < a.numel(); ++i) writeAt(i, readI64(a, targetType, i), bv);
+        const keel::i64 bvScalar = readI64(b, targetType, bv, 0);
+        for (keel::usize i = 0; i < a.numel(); ++i) writeAt(i, readI64(a, targetType, av, i), bvScalar);
     } else {
         forEachNDPair(a.dims(), b.dims(), outD, [&](keel::usize outIdx, keel::usize aOff, keel::usize bOff) {
-            writeAt(outIdx, readI64(a, targetType, aOff), readI64(b, targetType, bOff));
+            writeAt(outIdx, readI64(a, targetType, av, aOff), readI64(b, targetType, bv, bOff));
         });
     }
     outs[0] = keel::move(gOut);
@@ -367,7 +378,7 @@ Value bitcmp(const Value &a, const Value &assumedTypeOrWidth, keel::Allocator *m
             return unaryTyped<T>(a, a.type(), [](T v) -> T { return static_cast<T>(~v); }, mr);
         });
     }
-    if (assumedTypeOrWidth.isChar() || assumedTypeOrWidth.isString()) {
+    if (assumedTypeOrWidth.isText()) {
         const auto t = assumedTypeOrWidth.toString();
         keel::i32 width = 0;
         if      (t == "uint8"  || t == "int8")  width = 8;

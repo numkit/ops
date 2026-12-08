@@ -1,6 +1,6 @@
 // src/builtin/datafun/logical_reductions.cpp
 //
-// MATLAB-semantics any() / all() tensor reductions over Value, delegating
+// reference engine-semantics any() / all() tensor reductions over Value, delegating
 // unit-stride DOUBLE and LOGICAL scans to keel::vmath::{any_nonzero, all_nonzero}.
 
 #include <keel/arena.h>
@@ -28,8 +28,10 @@ keel::u8 scanGeneric(const Value &x, keel::usize base, keel::usize n, keel::usiz
             else                 { if (!nz) return 0; }
         }
     } else {
+        keel::ArenaTemp scratch = keel::get_scratch();
+        const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
         for (keel::usize i = 0; i < n; ++i) {
-            const bool nz = x.elemAsDouble(base + i * stride) != 0.0;
+            const bool nz = xv[base + i * stride] != 0.0;
             if constexpr (IsAny) { if (nz)  return 1; }
             else                 { if (!nz) return 0; }
         }
@@ -78,7 +80,7 @@ Value logicalReduceImpl(const Value &x, keel::i32 dim, keel::Allocator *mr)
     if (x.isScalar()) {
         const bool nz = x.isComplex()
             ? (x.toComplex().real() != 0.0 || x.toComplex().imag() != 0.0)
-            : (x.elemAsDouble(0) != 0.0);
+            : (x.toScalar() != 0.0);
         return Value::logicalScalar(nz, mr);
     }
     if (x.dims().isVector()) {

@@ -74,20 +74,20 @@ Value histcounts(const Value &x, const Value &edges, HistNorm norm, keel::Alloca
     return counts;
 }
 
-// ── automatic bin selection (MATLAB binpicker rules) ───────────────
-// Faithful port of MATLAB R2025b's histcounts auto-binning:
+// ── automatic bin selection (reference engine binpicker rules) ───────────────
+// Faithful port of reference engine R2025b's histcounts auto-binning:
 //   datafun/histcounts.m (dispatch + scott/fd/sturges/sqrt/auto rules),
-//   datafun/+matlab/+internal/+math/{binpicker,binpickerbl}.m,
+//   datafun/+reference engine/+internal/+math/{binpicker,binpickerbl}.m,
 //   datafun/private/integerrule.m.
 namespace {
 
-// MATLAB eps(x): distance from |x| to the next larger double.
+// reference engine eps(x): distance from |x| to the next larger double.
 inline keel::f64 matlabEps(keel::f64 x)
 {
     return keel::ulp(x);
 }
 
-// Append the colon range lo:step:hi (MATLAB colon point count, with the usual
+// Append the colon range lo:step:hi (reference engine colon point count, with the usual
 // floating tolerance so an exact-multiple endpoint is included). step > 0.
 void appendColon(keel::Array<keel::f64> &e, keel::f64 lo, keel::f64 step, keel::f64 hi)
 {
@@ -119,7 +119,7 @@ keel::f64 sampleStd(keel::ArrayRef<keel::f64> x)
     return keel::sqrt(s / keel::as<keel::f64>(n - 1));
 }
 
-// MATLAB iqr = prctile(x,75) - prctile(x,25); prctile linearly interpolates the
+// reference engine iqr = prctile(x,75) - prctile(x,25); prctile linearly interpolates the
 // sorted samples placed at percentiles 100*((1:n)-0.5)/n.
 keel::f64 iqrMatlab(keel::ArrayRef<keel::f64> x_in, keel::Allocator *alloc)
 {
@@ -301,7 +301,7 @@ Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec,
     keel::ArenaTemp scratch = keel::get_scratch(mr);
     keel::Allocator *alloc = scratch.allocator();
 
-    // Finite-data extremes (MATLAB excludes Inf/NaN from the range).
+    // Finite-data extremes (reference engine excludes Inf/NaN from the range).
     const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
     const keel::usize nx = xv.size();
     keel::Array<keel::f64> xc(alloc);

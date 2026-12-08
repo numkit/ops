@@ -371,7 +371,7 @@ Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr)
 
 // ── max/min with index ───────────────────────────────────────────────
 //
-// Per MATLAB semantics, min/max preserve the input element type
+// Per reference engine semantics, min/max preserve the input element type
 // (default 'native' mode). The value array is T-typed; the index
 // array is always DOUBLE. COMPLEX inputs are rejected (no order
 // defined on complex). Dispatch over ValueType picks the right T
@@ -494,7 +494,7 @@ Value max(const Value &a, const Value &b, keel::Allocator *mr)
         Value fast = tryFastBinaryDoubleMinMax(a, b, fn, p);
         if (!fast.isUnset()) return fast;
     }
-    // Integer / single binary form: result follows MATLAB type promotion
+    // Integer / single binary form: result follows reference engine type promotion
     // (integer wins over double; single wins over double; same-class
     // integers stay; mixed-class integers throw).
     {
@@ -506,7 +506,7 @@ Value max(const Value &a, const Value &b, keel::Allocator *mr)
             }, p);
         if (!r.isUnset()) return r;
     }
-    // fmax (not std::max) ignores NaN like MATLAB: max([NaN 6],[5 7]) = [5 7]
+    // fmax (not std::max) ignores NaN like reference engine: max([NaN 6],[5 7]) = [5 7]
     // not [NaN 7]. std::max is order-dependent for NaN and returned NaN here.
     return elementwiseDouble(a, b, fn, p);
 }

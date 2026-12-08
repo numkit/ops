@@ -56,7 +56,7 @@ Value tril(const Value &x, keel::i32 k, keel::Allocator *mr)
     // Type-preserving: keep the lower triangle, zero-fill the rest. The
     // zeroed bit pattern is the canonical zero for every supported type
     // (DOUBLE / SINGLE / int / LOGICAL / CHAR / COMPLEX). CELL / STRING /
-    // STRUCT rejected, matching MATLAB ("must be numeric, char, or logical").
+    // STRUCT rejected, matching reference engine ("must be numeric, char, or logical").
     const ValueType t = x.type();
     if (t == ValueType::CELL || t == ValueType::STRUCT || t == ValueType::STRING
         || t == ValueType::FUNC_HANDLE)
@@ -262,7 +262,7 @@ Value repelem(const Value &x, const Value &rCounts, const Value &cCounts,
 // ────────────────────────────────────────────────────────────────────
 //
 // Vector-only for now; row/column orientation is preserved. Numeric
-// inputs only — the pad cell is `0` (matches MATLAB R2024 default).
+// inputs only — the pad cell is `0` (matches reference engine R2024 default).
 
 
 Value paddata(const Value &v, keel::usize n, keel::i32 dim, keel::StringRef side, keel::f64 fillValue, keel::Allocator *mr)

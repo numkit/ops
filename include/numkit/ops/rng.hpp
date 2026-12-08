@@ -3,7 +3,7 @@
 // Value-producing random generators (rand / randn / randi / randperm). Every
 // one draws from a caller-provided RngContext — the seedable session stream the
 // Engine owns (engine.rng()); there is NO process-global RNG and NO mutex. A
-// single session shares one reproducible stream (MATLAB `rng(seed)` semantics);
+// single session shares one reproducible stream (reference engine `rng(seed)` semantics);
 // two Engines are independent. RngContext models UniformRandomBitGenerator, so
 // the std distributions here draw from it directly (`dist(rng)`).
 //

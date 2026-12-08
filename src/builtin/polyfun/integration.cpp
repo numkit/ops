@@ -104,14 +104,8 @@ void del2Line(const keel::f64 *src, keel::f64 *dst, keel::usize n, keel::usize s
 
 Value toDoubleCopy(const Value &x, keel::Allocator *mr)
 {
-    auto r = createLike(x, ValueType::DOUBLE, mr);
-    if (x.type() == ValueType::DOUBLE) {
-        keel::copy_n(x.doubleData(), x.numel(), r.doubleDataMut());
-    } else {
-        keel::f64 *dst = r.doubleDataMut();
-        for (keel::usize i = 0; i < x.numel(); ++i)
-            dst[i] = x.elemAsDouble(i);
-    }
+    auto r = createLikeUninit(x, ValueType::DOUBLE, mr);
+    x.copyAsDouble(r.doubleDataMut());
     return r;
 }
 
@@ -119,8 +113,7 @@ Value toDoubleCopy(const Value &x, keel::Allocator *mr)
 
 namespace detail {
 // Real / imaginary parts of a COMPLEX value as same-shape DOUBLE arrays, and
-// the inverse combine. (toDoubleCopy can't be used on complex — elemAsDouble
-// rejects a nonzero imaginary part.)
+// the inverse combine. (toDoubleCopy is for real values; complex uses direct real/imag extraction.)
 Value realPartCopy(const Value &f, keel::Allocator *mr)
 {
     auto r = createLike(f, ValueType::DOUBLE, mr);
@@ -155,7 +148,7 @@ Value gradient(const Value &f, keel::f64 h, keel::Allocator *mr)
     if (h <= 0)
         throw Error("gradient: spacing h must be positive",
                      0, 0, "gradient", "", "numkit:gradient:badSpacing");
-    // Complex: gradient real + imaginary parts separately, recombine (MATLAB).
+    // Complex: gradient real + imaginary parts separately, recombine (reference engine).
     if (f.type() == ValueType::COMPLEX) {
         Value gr = gradient(realPartCopy(f, mr), h, mr);
         Value gi = gradient(imagPartCopy(f, mr), h, mr);
@@ -172,7 +165,7 @@ Value gradient(const Value &f, keel::f64 h, keel::Allocator *mr)
     }
     if (d.is3D() || d.ndim() > 2) {
         // N-D single output = gradient along the dim-2 (x / column) direction,
-        // i.e. 0-based dim 1, matching MATLAB. (bugs/builtin/gradient-3d.md)
+        // i.e. 0-based dim 1, matching reference engine. (bugs/builtin/gradient-3d.md)
         gradientAlongDim(src.doubleData(), out.doubleDataMut(), d, 1, h);
         return out;
     }
@@ -202,7 +195,7 @@ Value del2(const Value &u, keel::f64 h, keel::Allocator *mr)
     for (keel::usize i = 0; i < N; ++i) od[i] = 0.0;
     if (N == 0) return out;
 
-    // MATLAB divides the summed per-dimension Laplacian by ndims(U); a
+    // reference engine divides the summed per-dimension Laplacian by ndims(U); a
     // vector still has ndims == 2, so the divisor is 2 for both shapes.
     if (u.dims().isVector() || u.isScalar()) {
         keel::ArenaTemp arena = keel::get_scratch(mr);
@@ -229,7 +222,7 @@ gradient2(const Value &f, keel::f64 hx, keel::f64 hy, keel::Allocator *mr)
     if (hx <= 0 || hy <= 0)
         throw Error("gradient: spacing arguments must be positive",
                      0, 0, "gradient", "", "numkit:gradient:badSpacing");
-    // Complex: gradient real + imaginary parts separately, recombine (MATLAB).
+    // Complex: gradient real + imaginary parts separately, recombine (reference engine).
     if (f.type() == ValueType::COMPLEX) {
         auto [grx, gry] = gradient2(realPartCopy(f, mr), hx, hy, mr);
         auto [gix, giy] = gradient2(imagPartCopy(f, mr), hx, hy, mr);
@@ -260,7 +253,7 @@ gradient2(const Value &f, keel::f64 hx, keel::f64 hy, keel::Allocator *mr)
 namespace detail {
 // N-D gradient: emit `nout` arrays. Output o is taken along dimension perm(o)
 // where perm = {1, 0, 2, 3, ...} (0-based) — i.e. out0 = dim-2 (x), out1 =
-// dim-1 (y), out_k = dim-(k+1) for k>=2, matching MATLAB. `hs[o]` is the
+// dim-1 (y), out_k = dim-(k+1) for k>=2, matching reference engine. `hs[o]` is the
 // scalar spacing for output o. Complex F is gradiented part-wise then
 // recombined. Throws if more outputs than dimensions are requested.
 keel::Array<Value> gradientND(const Value &f, const keel::f64 *hs, keel::usize nh,
@@ -411,7 +404,7 @@ Value cumtrapzMatrixRowsC(const keel::c64 *src, const keel::f64 *xData, keel::us
 
 // cumtrapz(Y, dim): unit-spacing cumulative trapezoid along dim (1 or 2).
 // A vector is treated as the matrix it is (1×N or N×1): integrating along
-// the singleton dimension is a no-op (all zeros), matching MATLAB — e.g.
+// the singleton dimension is a no-op (all zeros), matching reference engine — e.g.
 // cumtrapz([1 2 3 4], 1) → [0 0 0 0], cumtrapz([1 2 3 4], 2) → cumulative.
 Value cumtrapzDim(const Value &y, keel::i32 dim, keel::Allocator *mr)
 {
@@ -625,7 +618,7 @@ namespace detail {
 
 // Trapezoidal integral of `y` along 1-based `dim`. `xData` (length = size of
 // y along dim) gives non-uniform spacing; nullptr = unit spacing. A vector
-// reduces to a scalar; a matrix reduces along `dim` (MATLAB trapz semantics:
+// reduces to a scalar; a matrix reduces along `dim` (reference engine trapz semantics:
 // trapz(M) = 1xC over columns, trapz(M,2) = Rx1 over rows).
 Value trapzImpl(const Value &y, keel::i32 dim, const keel::f64 *xData,
                 keel::Allocator *mr)
@@ -689,7 +682,7 @@ keel::i32 trapzFirstNonSingletonDim(const Value &y)
 Value trapz(const Value &y, keel::Allocator *mr)
 {
     if (y.numel() == 0) return Value::scalar(0.0, mr);
-    // Integrate along the first non-singleton dimension (MATLAB): a vector
+    // Integrate along the first non-singleton dimension (reference engine): a vector
     // reduces to a scalar, a matrix reduces over its columns.
     return trapzImpl(y, trapzFirstNonSingletonDim(y), nullptr, mr);
 }

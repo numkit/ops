@@ -1,5 +1,5 @@
 // toolboxes/.../manip_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by manip.cpp + manip_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Phase 2b compute/register split — see project_layering_refactor memory.
 #pragma once
 
@@ -22,7 +22,7 @@ namespace {
 // CELL / STRING store their contents as a vector<Value> (cellData), not a
 // contiguous byte buffer, so the byte-copy paths below would dereference a
 // null rawData(). These helpers walk elements and copy Values directly,
-// mirroring the repmat cell/string handling above. MATLAB's flip family
+// mirroring the repmat cell/string handling above. reference engine's flip family
 // (flip/fliplr/flipud/rot90) is type-agnostic — it just permutes elements
 // — so cell and string arrays must reorder exactly like numeric ones.
 

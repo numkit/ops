@@ -4,11 +4,12 @@
 //   - Zero-memset uninitialized output allocation (`createLikeUninit`) + buffer
 //     stealing from `hint` across DOUBLE, SINGLE, and COMPLEX.
 //   - Native f32, f64, and c64 SIMD + parallel execution via keel::vmath.
-//   - Single-pass optimistic domain checking (`try_*`) with exact MATLAB branch
+//   - Single-pass optimistic domain checking (`try_*`) with exact reference engine branch
 //     cuts on out-of-domain real -> complex promotion.
 
 #pragma once
 
+#include <keel/arena.h>
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/math.h>
@@ -123,14 +124,13 @@ inline Value dispatchRealOnlyUnary(const Value &x, Value *hint,
         return r;
     }
     if (x.isScalar())
-        return Value::scalar(s64Fn(x.elemAsDouble(0)), mr);
+        return Value::scalar(s64Fn(x.toScalar()), mr);
     Value r = allocOrSteal(x, ValueType::DOUBLE, hint, mr);
     const keel::usize n = r.numel();
     if (n == 0)
         return r;
     keel::f64 *dst = r.doubleDataMut();
-    for (keel::usize i = 0; i < n; ++i)
-        dst[i] = x.elemAsDouble(i);
+    x.copyAsDouble(dst);
     f64Fn(dst, dst, n);
     return r;
 }
@@ -164,7 +164,7 @@ inline Value promoteRealArrayToComplex(const Value &x, RealToCxFn realToCxFn, ke
 {
     const bool singleCx = (x.type() == ValueType::SINGLE);
     if (x.isScalar() && !singleCx)
-        return Value::complexScalar(realToCxFn(x.elemAsDouble(0)), mr);
+        return Value::complexScalar(realToCxFn(x.toScalar()), mr);
 
     Value cx = createLikeUninit(x, ValueType::COMPLEX, mr);
     if (singleCx)
@@ -187,8 +187,10 @@ inline Value promoteRealArrayToComplex(const Value &x, RealToCxFn realToCxFn, ke
                 dst[i] = realToCxFn(keel::as<keel::f64>(src[i]));
         });
     } else {
+        keel::ArenaTemp scratch = keel::get_scratch(mr);
+        const keel::ArrayRef<keel::f64> xv = x.viewDouble(scratch);
         for (keel::usize i = 0; i < n; ++i)
-            dst[i] = realToCxFn(x.elemAsDouble(i));
+            dst[i] = realToCxFn(xv[i]);
     }
     return cx;
 }
@@ -230,7 +232,7 @@ inline Value dispatchTryDomainUnary(const Value &x, Value *hint,
 
     // Integer / logical / char inputs
     if (x.isScalar()) {
-        const keel::f64 v = x.elemAsDouble(0);
+        const keel::f64 v = x.toScalar();
         if (!inDomScalar(v))
             return Value::complexScalar(realToCxFn(v), mr);
         return Value::scalar(s64Fn(v), mr);
@@ -240,8 +242,7 @@ inline Value dispatchTryDomainUnary(const Value &x, Value *hint,
         return createLike(x, ValueType::DOUBLE, mr);
     Value r = allocOrSteal(x, ValueType::DOUBLE, hint, mr);
     keel::f64 *dst = r.doubleDataMut();
-    for (keel::usize i = 0; i < n; ++i)
-        dst[i] = x.elemAsDouble(i);
+    x.copyAsDouble(dst);
     if (tryF64(dst, dst, n))
         return r;
     return promoteRealArrayToComplex(x, realToCxFn, mr);
@@ -425,7 +426,7 @@ inline Value dispatchRealBinarySameOrBroadcast(const Value &a, const Value &b,
     return elementwiseDouble(a, b, scalarBin, mr);
 }
 
-// ── MATLAB principal branch-cut helpers for out-of-domain real -> complex ──
+// ── reference engine principal branch-cut helpers for out-of-domain real -> complex ──
 
 inline keel::c64 asinRealToComplex(keel::f64 v) noexcept
 {

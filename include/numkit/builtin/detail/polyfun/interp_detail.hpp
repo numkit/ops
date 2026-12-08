@@ -1,5 +1,5 @@
 // toolboxes/.../interp_detail.hpp — private compute/register substrate (anon-in-
-// header, internal linkage per TU) shared by interp.cpp + interp_reg.cpp.
+// header, internal linkage per TU) shared across split translation units.
 // Thin Value adapters delegating to stem::interp (<stem/interp.h>).
 #pragma once
 

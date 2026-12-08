@@ -12,7 +12,7 @@
 
 namespace numkit::builtin {
 
-/// @addtogroup group_datafun
+/// @addtogroup group_ops
 /// @{
 
 
@@ -25,7 +25,7 @@ using ::numkit::ops::randi;
 using ::numkit::ops::randperm;
 
 /// @file
-/// @ingroup group_datafun
+/// @ingroup group_ops
 /// @brief Data analysis, reductions, search, set operations, and random distributions.
 ///
 /// Provides a clean, engine-free C++ API for reduction operators (sum, mean, min, max, prod),
@@ -40,7 +40,7 @@ using ::numkit::ops::randperm;
 /// @param mr Memory resource for allocations.
 /// @return Sum array.
 /// @see prod, mean, cumsum
-Value sum(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value sum(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Sum of array elements along specified dimension (`sum(x, dim)`).
 /// @param x Input array.
@@ -48,14 +48,14 @@ Value sum(const Value &x, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Sum array.
 /// @see prod, mean, cumsum
-Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value sum(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Product of array elements along first non-singleton dimension (`prod(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Product array.
 /// @see sum, mean, cumprod
-Value prod(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value prod(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Product of array elements along specified dimension (`prod(x, dim)`).
 /// @param x Input array.
@@ -63,14 +63,14 @@ Value prod(const Value &x, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Product array.
 /// @see sum, mean, cumprod
-Value prod(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value prod(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Mean (arithmetic average) of array elements (`mean(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Mean array.
 /// @see sum, median
-Value mean(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value mean(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Mean (arithmetic average) of array elements along dimension (`mean(x, dim)`).
 /// @param x Input array.
@@ -78,7 +78,7 @@ Value mean(const Value &x, keel::Allocator *mr = nullptr);
 /// @param mr Memory resource.
 /// @return Mean array.
 /// @see sum, median
-Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value mean(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Largest elements in array. Returns tuple `(values, indices)` (`[M, I] = max(x)`).
 /// @param x Input array.
@@ -99,7 +99,7 @@ keel::Tuple<Value, Value> max(const Value &x, keel::i32 dim, keel::Allocator *mr
 /// @param b Second array.
 /// @param mr Memory resource.
 /// @return Element-wise maximum array.
-Value max(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value max(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Largest elements in array along dimension omitting NaN values (`max(x, [], dim, 'omitnan')`).
 /// @param x Input array.
@@ -113,7 +113,7 @@ keel::Tuple<Value, Value> maxOmitNan(const Value &x, keel::i32 dim, keel::Alloca
 /// @param b Second array.
 /// @param mr Memory resource.
 /// @return Element-wise maximum.
-Value maxOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value maxOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Smallest elements in array. Returns tuple `(values, indices)` (`[M, I] = min(x)`).
 /// @param x Input array.
@@ -134,7 +134,7 @@ keel::Tuple<Value, Value> min(const Value &x, keel::i32 dim, keel::Allocator *mr
 /// @param b Second array.
 /// @param mr Memory resource.
 /// @return Element-wise minimum.
-Value min(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value min(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Smallest elements in array along dimension omitting NaNs (`min(x, [], dim, 'omitnan')`).
 /// @param x Input array.
@@ -148,69 +148,69 @@ keel::Tuple<Value, Value> minOmitNan(const Value &x, keel::i32 dim, keel::Alloca
 /// @param b Second array.
 /// @param mr Memory resource.
 /// @return Element-wise minimum.
-Value minOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value minOmitNanBinary(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative sum of array elements (`cumsum(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Cumulative sum array.
 /// @see sum, cumprod
-Value cumsum(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cumsum(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative sum of array elements along specified dimension (`cumsum(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension.
 /// @param mr Memory resource.
 /// @return Cumulative sum array.
-Value cumsum(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cumsum(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative product of array elements (`cumprod(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Cumulative product array.
 /// @see prod, cumsum
-Value cumprod(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cumprod(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative product of array elements along specified dimension (`cumprod(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension.
 /// @param mr Memory resource.
 /// @return Cumulative product array.
-Value cumprod(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cumprod(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative maximum of array elements (`cummax(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Cumulative maximum array.
 /// @see max, cummin
-Value cummax(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cummax(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative maximum of array elements along dimension (`cummax(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension.
 /// @param mr Memory resource.
 /// @return Cumulative maximum array.
-Value cummax(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cummax(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative minimum of array elements (`cummin(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Cumulative minimum array.
 /// @see min, cummax
-Value cummin(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cummin(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Cumulative minimum of array elements along dimension (`cummin(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension.
 /// @param mr Memory resource.
 /// @return Cumulative minimum array.
-Value cummin(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value cummin(const Value &x, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Differences between adjacent elements (`diff(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return First-order differences array.
-Value diff(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value diff(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Nth-order differences between elements along dimension (`diff(x, n, dim)`).
 /// @param x Input array.
@@ -218,21 +218,21 @@ Value diff(const Value &x, keel::Allocator *mr = nullptr);
 /// @param dim Operating dimension (default 0 for first non-singleton).
 /// @param mr Memory resource.
 /// @return Nth-order difference array.
-Value diff(const Value &x, keel::i32 n, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value diff(const Value &x, keel::i32 n, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
 
 /// @brief True if any element along dimension is nonzero (`any(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension (0 for first non-singleton).
 /// @param mr Memory resource.
 /// @return Logical array.
-Value anyOf(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value anyOf(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
 
 /// @brief True if all elements along dimension are nonzero (`all(x, dim)`).
 /// @param x Input array.
 /// @param dim Operating dimension (0 for first non-singleton).
 /// @param mr Memory resource.
 /// @return Logical array.
-Value allOf(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value allOf(const Value &x, keel::i32 dim = 0, keel::Allocator *mr = nullptr);
 
 // ── Random Number Generation ────────────────────────────────────────────────
 // See RngContext-taking declarations re-exported at header top.
@@ -277,14 +277,14 @@ struct HistBinSpec {
 /// @param mr Memory resource.
 /// @return Vector of unique values.
 /// @see ismember, setUnion
-Value unique(const Value &x, bool stable = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value unique(const Value &x, bool stable = false, keel::Allocator *mr = nullptr);
 
 /// @brief Unique rows of 2-D matrix (`unique(x, 'rows')`).
 /// @param x 2-D matrix.
 /// @param stable True to preserve order.
 /// @param mr Memory resource.
 /// @return Matrix containing unique rows.
-Value uniqueRows(const Value &x, bool stable = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uniqueRows(const Value &x, bool stable = false, keel::Allocator *mr = nullptr);
 
 /// @brief Unique values with index mappings (`[C, ia, ic] = unique(x)`).
 /// @param x Input array.
@@ -308,7 +308,7 @@ keel::Tuple<Value, Value, Value> uniqueRowsWithIndices(const Value &x, bool stab
 /// @param mr Memory resource.
 /// @return Logical array matching shape of `a`.
 /// @see unique, setIntersect
-Value ismember(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ismember(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Tests membership for complex/general types with location indices (`[lia, loc] = ismember(...)`).
 /// @param a Query array.
@@ -325,7 +325,7 @@ keel::Pair<Value, Value> ismemberComplex(const Value &a, const Value &b, bool wa
 /// @param mr Memory resource.
 /// @return Combined unique values.
 /// @see setIntersect, setDiff
-Value setUnion(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value setUnion(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
 
 /// @brief Set intersection of two arrays (`intersect(a, b)`).
 /// @param a First set array.
@@ -334,7 +334,7 @@ Value setUnion(const Value &a, const Value &b, bool stable = false, keel::Alloca
 /// @param mr Memory resource.
 /// @return Common unique values.
 /// @see setUnion, setDiff
-Value setIntersect(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value setIntersect(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
 
 /// @brief Set difference (`setdiff(a, b)`).
 /// @param a First set array.
@@ -343,7 +343,7 @@ Value setIntersect(const Value &a, const Value &b, bool stable = false, keel::Al
 /// @param mr Memory resource.
 /// @return Elements in `a` not in `b`.
 /// @see setUnion, setxor
-Value setDiff(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value setDiff(const Value &a, const Value &b, bool stable = false, keel::Allocator *mr = nullptr);
 
 /// @brief Set exclusive OR (`setxor(a, b)`).
 /// @param a First set array.
@@ -351,21 +351,21 @@ Value setDiff(const Value &a, const Value &b, bool stable = false, keel::Allocat
 /// @param mr Memory resource.
 /// @return Elements in either `a` or `b` but not both.
 /// @see setUnion, setIntersect
-Value setxor(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value setxor(const Value &a, const Value &b, keel::Allocator *mr = nullptr);
 
 /// @brief Groups numeric data into bins (`discretize(x, edges)`).
 /// @param x Data array.
 /// @param edges Bin edges vector.
 /// @param mr Memory resource.
 /// @return Bin indices array.
-Value discretize(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value discretize(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
 
 /// @brief Histogram count of data into bins (`histc(x, edges)`).
 /// @param x Data array.
 /// @param edges Bin edges vector.
 /// @param mr Memory resource.
 /// @return Bin counts array.
-Value histc(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value histc(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
 
 /// @brief Histogram count of data into bins along dimension (`histc(x, edges, dim)`).
 /// @param x Data array.
@@ -373,14 +373,14 @@ Value histc(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
 /// @param dim Operating dimension (`1`-based).
 /// @param mr Memory resource.
 /// @return Bin counts array.
-Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value histc(const Value &x, const Value &edges, keel::i32 dim, keel::Allocator *mr = nullptr);
 
 /// @brief Computes histogram bin counts (`histcounts(x, edges)`).
 /// @param x Data array.
 /// @param edges Bin edges vector.
 /// @param mr Memory resource.
 /// @return Count of values in each bin.
-Value histcounts(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value histcounts(const Value &x, const Value &edges, keel::Allocator *mr = nullptr);
 
 /// @brief Computes normalized histogram bin values (`histcounts(x, edges, norm)`).
 /// @param x Data array.
@@ -388,26 +388,26 @@ Value histcounts(const Value &x, const Value &edges, keel::Allocator *mr = nullp
 /// @param norm Normalization scheme (`Count`, `Probability`, `Pdf`, etc.).
 /// @param mr Memory resource.
 /// @return Normalized bin values.
-Value histcounts(const Value &x, const Value &edges, HistNorm norm, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value histcounts(const Value &x, const Value &edges, HistNorm norm, keel::Allocator *mr = nullptr);
 
 /// @brief Computes histogram with automatic bin edges selection (`histcounts(x, spec)`).
 /// @param x Data array.
 /// @param spec Bin specification struct.
 /// @param mr Memory resource.
 /// @return Bin counts array.
-Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value histcountsAutoEdges(const Value &x, const HistBinSpec &spec, keel::Allocator *mr = nullptr);
 
 /// @brief True if all elements in array are unique (`allunique(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Logical scalar.
-Value allunique(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value allunique(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Number of unique elements in array (`numunique(x)`).
 /// @param x Input array.
 /// @param mr Memory resource.
 /// @return Count of distinct values.
-Value numunique(const Value &x, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value numunique(const Value &x, keel::Allocator *mr = nullptr);
 
 /// @brief Membership test within numerical tolerance (`ismembertol(a, s, tol)`).
 /// @param a Query array.
@@ -415,14 +415,14 @@ Value numunique(const Value &x, keel::Allocator *mr = nullptr);
 /// @param tol Relative/absolute tolerance.
 /// @param mr Memory resource.
 /// @return Logical array.
-Value ismembertol(const Value &a, const Value &s, keel::f64 tol = 1e-6, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value ismembertol(const Value &a, const Value &s, keel::f64 tol = 1e-6, keel::Allocator *mr = nullptr);
 
 /// @brief Unique elements within numerical tolerance (`uniquetol(x, tol)`).
 /// @param x Input array.
 /// @param tol Relative/absolute tolerance.
 /// @param mr Memory resource.
 /// @return Unique elements within tolerance.
-Value uniquetol(const Value &x, keel::f64 tol = 1e-6, keel::Allocator *mr = nullptr);
+[[nodiscard]] Value uniquetol(const Value &x, keel::f64 tol = 1e-6, keel::Allocator *mr = nullptr);
 
 // ── Grouping Operations ─────────────────────────────────────────────────────
 
@@ -437,7 +437,7 @@ struct FindgroupsResult {
 /// `G[i]` is the group ID of `g[i]`, based on the sorted-unique order of the
 /// finite values of `g`; `ID` is the column of those unique values. `NaN`
 /// entries are treated as missing (`G[i] = NaN`, excluded from `ID`),
-/// matching MATLAB R2025b. `G` takes the shape of `g`.
+/// matching reference engine semantics. `G` takes the shape of `g`.
 ///
 /// @param g Grouping variable (numeric / logical / char).
 /// @param mr Memory resource.
@@ -456,7 +456,7 @@ struct GroupcountsResult {
 ///
 /// `C` is the per-group element count over the sorted-unique values of `g`;
 /// `GR` the matching representatives; `P` the percentages. `NaN` entries
-/// form a single trailing bucket (matching MATLAB R2025b).
+/// form a single trailing bucket (matching reference engine semantics).
 ///
 /// @param g Grouping variable.
 /// @param mr Memory resource.
@@ -500,7 +500,7 @@ GroupsummaryResult groupsummary(const Value &A, const Value &G,
 /// @param mr Memory resource.
 /// @return Transformed array with same shape as @p A.
 /// @see groupsummary, findgroups
-Value grouptransform(const Value &A, const Value &G,
+[[nodiscard]] Value grouptransform(const Value &A, const Value &G,
                      keel::StringRef method,
                      keel::Allocator *mr = nullptr);
 
@@ -529,7 +529,7 @@ enum class AccumReducer {
 /// @param fillVal   Default value for untouched cells (default 0).
 /// @param mr        Memory resource (nullptr -> process default).
 /// @return          Accumulated output array of shape `outShape`.
-Value accumarray(const Value &subs, const Value &vals, keel::ArrayRef<keel::usize> outShape,
+[[nodiscard]] Value accumarray(const Value &subs, const Value &vals, keel::ArrayRef<keel::usize> outShape,
                  AccumReducer op = AccumReducer::Sum, keel::f64 fillVal = 0.0,
                  keel::Allocator *mr = nullptr);
 

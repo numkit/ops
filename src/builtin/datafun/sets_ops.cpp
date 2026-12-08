@@ -346,11 +346,6 @@ uniqueRowsWithIndices(const Value &x, bool stable, bool last,
 
 // ── ismember ───────────────────────────────────────────────────────
 
-inline keel::c64 elemAsComplex(const Value &v, keel::usize k)
-{
-    return v.elemAsComplex(k);
-}
-
 keel::Pair<Value, Value>
 ismemberComplex(const Value &a, const Value &b, bool wantLoc, keel::Allocator *alloc)
 {
@@ -363,15 +358,17 @@ ismemberComplex(const Value &a, const Value &b, bool wantLoc, keel::Allocator *a
     keel::u8 *out = tf.logicalDataMut();
 
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
+    const keel::ArrayRef<keel::c64> av = a.viewComplex(scratch);
+    const keel::ArrayRef<keel::c64> bv = b.viewComplex(scratch);
     keel::HashMap<keel::c64, keel::f64> idxB(scratch.allocator());
     idxB.reserve(nb);
     for (keel::usize i = 0; i < nb; ++i) {
-        const keel::c64 z = elemAsComplex(b, i);
+        const keel::c64 z = bv[i];
         if (keel::is_nan(z.real()) || keel::is_nan(z.imag())) continue;
         idxB.try_insert(z, keel::as<keel::f64>(i + 1)); // lowest index wins
     }
     for (keel::usize i = 0; i < na; ++i) {
-        const keel::c64 z = elemAsComplex(a, i);
+        const keel::c64 z = av[i];
         if (keel::is_nan(z.real()) || keel::is_nan(z.imag())) { out[i] = 0; if (lo) lo[i] = 0.0; continue; }
         const keel::f64 *hit = idxB.get(z);
         out[i] = hit ? 1 : 0;
@@ -385,10 +382,12 @@ Value complexSetOp(const Value &a, const Value &b, CxSetOp op, bool stable,
                    keel::Allocator *alloc)
 {
     keel::ArenaTemp scratch = keel::get_scratch(alloc);
+    const keel::ArrayRef<keel::c64> av = a.viewComplex(scratch);
+    const keel::ArrayRef<keel::c64> bv = b.viewComplex(scratch);
     keel::HashSet<keel::c64> setB(scratch.allocator());
     setB.reserve(b.numel());
     for (keel::usize i = 0; i < b.numel(); ++i) {
-        const keel::c64 z = elemAsComplex(b, i);
+        const keel::c64 z = bv[i];
         if (keel::is_nan(z.real()) || keel::is_nan(z.imag())) continue;
         setB.insert(z);
     }
@@ -404,9 +403,9 @@ Value complexSetOp(const Value &a, const Value &b, CxSetOp op, bool stable,
                                                : !inB;
         if (keep && seen.insert(z)) out.push_back(z);
     };
-    for (keel::usize i = 0; i < a.numel(); ++i) consider(elemAsComplex(a, i));
+    for (keel::usize i = 0; i < a.numel(); ++i) consider(av[i]);
     if (op == CxSetOp::Union)
-        for (keel::usize i = 0; i < b.numel(); ++i) consider(elemAsComplex(b, i));
+        for (keel::usize i = 0; i < b.numel(); ++i) consider(bv[i]);
 
     if (!stable)
         keel::stable_sort(out.begin(), out.end(),
@@ -620,7 +619,7 @@ Value ismembertol(const Value &a, const Value &s, keel::f64 tol, keel::Allocator
 
 Value uniquetol(const Value &x, keel::f64 tol, keel::Allocator *mr)
 {
-    // MATLAB convention (doc uniquetol): two values u and v are within
+    // reference engine convention (doc uniquetol): two values u and v are within
     // tolerance iff
     //     |u - v| <= tol * max(|A(:)|)
     // i.e. an ABSOLUTE global tolerance scaled by the input's largest

@@ -1,11 +1,11 @@
 // ops/include/numkit/ops/rng_context.hpp
 //
-// RngContext — the seedable random-number session state. Owns one MATLAB-style
+// RngContext — the seedable random-number session state. Owns one reference-style
 // MT19937 stream and the rng() control surface (seed / shuffle / state save +
 // restore). The Engine owns one RngContext (engine.rng()); every RNG-using
 // function (rand/randn/randi/randperm + the toolbox *rnd samplers, comm noise,
 // …) takes `RngContext &` and draws from it — so a single session shares ONE
-// reproducible stream (MATLAB `rng(seed)` semantics) WITHOUT a process-global
+// reproducible stream (reference engine `rng(seed)` semantics) WITHOUT a process-global
 // singleton or a mutex. Two Engines have independent streams.
 //
 // It models UniformRandomBitGenerator (forwards operator()/min/max/result_type
@@ -36,7 +36,7 @@ public:
     static constexpr result_type max() { return MatlabMT19937::max(); }
     result_type operator()() { return gen_(); }
 
-    /// MATLAB-canonical 53-bit double in (0, 1) — what `rand` uses.
+    /// reference engine-canonical 53-bit double in (0, 1) — what `rand` uses.
     keel::f64 genRes53() { return gen_.genRes53(); }
 
     /// Session-aware uniform in (0, 1): v4Uniform() or v5Uniform() in legacy mode, else genRes53().
@@ -49,11 +49,11 @@ public:
         return gen_.genRes53();
     }
 
-    /// Hook for keel::random::uniform_f64(rng) so generic keel::random samplers draw from the active MATLAB stream.
+    /// Hook for keel::random::uniform_f64(rng) so generic keel::random samplers draw from the active reference engine stream.
     keel::f64 next_f64() noexcept { return nextUniform(); }
 
     /// Session-aware standard normal N(0, 1): v4Normal() or v5Normal() in legacy mode, else
-    /// MATLAB-exact 256-layer Marsaglia-Tsang Ziggurat on the MT19937 stream.
+    /// reference engine-exact 256-layer Marsaglia-Tsang Ziggurat on the MT19937 stream.
     keel::f64 nextNormal();
 
     /// Fill `dst` with N(0, sigma^2) draws from the session normal stream.
@@ -69,7 +69,7 @@ public:
     /// Fill `dst` with CN(0, 1): all real components drawn first, then all imaginary components.
     void fillRayleighCN01(keel::MutArrayRef<keel::c64> dst);
 
-    // ── MATLAB rng() control ──────────────────────────────────────────
+    // ── reference engine rng() control ──────────────────────────────────────────
     /// Seed the stream. `seed == 0` ≡ `rng('default')`.
     void seed(keel::u64 seed)
     {
@@ -87,7 +87,7 @@ public:
     void restore(const Value &s);
 
     // ── Legacy v4 & v5 generators (rand/randn('seed'|'state'|'twister', S)) ──
-    // In MATLAB legacy mode, `rand` and `randn` maintain independent active
+    // In reference engine legacy mode, `rand` and `randn` maintain independent active
     // generators:
     //   - `rand` defaults to `'twister'` (MT19937) unless `rand('seed', s)`
     //     switches it to `v4Uniform()` (Park-Miller `16807*x mod (2^31-1)`

@@ -1,5 +1,6 @@
 // src/builtin/elfun/complex.cpp
 
+#include <keel/arena.h>
 #include <keel/complex.h>
 #include <keel/core.h>
 #include <keel/math.h>
@@ -217,9 +218,12 @@ Value complex(const Value &re, const Value &im, keel::Allocator *mr)
             numkit::detail::kElementwiseMaxWorkers);
         return r;
     }
+    keel::ArenaTemp scratch = keel::get_scratch(mr);
+    const keel::ArrayRef<keel::f64> rev = reSc ? keel::ArrayRef<keel::f64>{} : re.viewDouble(scratch);
+    const keel::ArrayRef<keel::f64> imv = imSc ? keel::ArrayRef<keel::f64>{} : im.viewDouble(scratch);
     for (keel::usize i = 0; i < n; ++i) {
-        keel::f64 r0 = reSc ? reS : re.elemAsDouble(i);
-        keel::f64 i0 = imSc ? imS : im.elemAsDouble(i);
+        keel::f64 r0 = reSc ? reS : rev[i];
+        keel::f64 i0 = imSc ? imS : imv[i];
         if (outSingle) {
             r0 = keel::as<keel::f64>(keel::as<keel::f32>(r0));
             i0 = keel::as<keel::f64>(keel::as<keel::f32>(i0));
